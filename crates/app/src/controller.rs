@@ -1,0 +1,919 @@
+//! Application state coordinator bridging profiles, devices, and `AudioSession`.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use audio_engine::denoiser::{DeepFilterDenoiser, Denoiser, PassThroughDenoiser};
+use audio_engine::devices::{
+    self, enumerate_input_devices, enumerate_output_devices, AudioDeviceInfo,
+};
+use audio_engine::params::{
+    DenoiseMode, DspParams, HumFrequency, MeterSnapshot, SharedMeters, SharedParams,
+};
+use audio_engine::pipeline::DspPipeline;
+use audio_engine::session::{AudioSession, SessionConfig, SessionError, SessionState};
+use audio_engine::INTERNAL_SAMPLE_RATE;
+
+use crate::profiles::{MicProfile, ProfileStore};
+
+/// Debounce window before flushing slider/toggle changes to disk.
+pub const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
+
+/// High-level application status displayed by the tray icon and control panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppStatus {
+    Active,
+    Bypassed,
+    DriverMissing,
+    Error(String),
+}
+
+/// Result of starting a live audio session via an [`AudioBackend`].
+pub struct StartedSession {
+    pub handle: Box<dyn AudioSessionHandle>,
+    pub warning: Option<String>,
+}
+
+/// Abstract handle to a running audio session (real `cpal` or fake for tests).
+pub trait AudioSessionHandle: Send {
+    fn state(&self) -> SessionState;
+    fn set_monitor_device(&mut self, device_id: Option<String>) -> Result<(), SessionError>;
+    fn stop(self: Box<Self>);
+}
+
+/// Injectable device enumeration and session factory backend.
+pub trait AudioBackend: Send {
+    fn enumerate_inputs(&self) -> Vec<AudioDeviceInfo>;
+    fn enumerate_outputs(&self) -> Vec<AudioDeviceInfo>;
+    fn start_session(&self, config: SessionConfig) -> Result<StartedSession, SessionError>;
+}
+
+struct CpalSessionHandle(Option<AudioSession>);
+
+impl AudioSessionHandle for CpalSessionHandle {
+    fn state(&self) -> SessionState {
+        match &self.0 {
+            Some(session) => session.state(),
+            None => SessionState::Stopped,
+        }
+    }
+
+    fn set_monitor_device(&mut self, device_id: Option<String>) -> Result<(), SessionError> {
+        match &mut self.0 {
+            Some(session) => session.set_monitor_device(device_id),
+            None => Ok(()),
+        }
+    }
+
+    fn stop(mut self: Box<Self>) {
+        if let Some(session) = self.0.take() {
+            session.stop();
+        }
+    }
+}
+
+struct CpalBackend;
+
+impl AudioBackend for CpalBackend {
+    fn enumerate_inputs(&self) -> Vec<AudioDeviceInfo> {
+        enumerate_input_devices()
+    }
+
+    fn enumerate_outputs(&self) -> Vec<AudioDeviceInfo> {
+        enumerate_output_devices()
+    }
+
+    fn start_session(&self, config: SessionConfig) -> Result<StartedSession, SessionError> {
+        let (pipeline, warning) = build_default_pipeline();
+        let session = AudioSession::start(config, pipeline)?;
+        Ok(StartedSession {
+            handle: Box::new(CpalSessionHandle(Some(session))),
+            warning,
+        })
+    }
+}
+
+fn build_default_pipeline() -> (DspPipeline, Option<String>) {
+    let low_latency: Box<dyn Denoiser> =
+        match DeepFilterDenoiser::from_default_model(DenoiseMode::LowLatency) {
+            Ok(denoiser) => Box::new(denoiser),
+            Err(err) => {
+                return (
+                    DspPipeline::new(
+                        INTERNAL_SAMPLE_RATE as f32,
+                        Box::new(PassThroughDenoiser::new()),
+                    ),
+                    Some(format!(
+                        "Noise model unavailable, running pass-through ({err})"
+                    )),
+                );
+            }
+        };
+
+    let (quality, warning): (Option<Box<dyn Denoiser>>, Option<String>) =
+        match DeepFilterDenoiser::from_default_model(DenoiseMode::Quality) {
+            Ok(denoiser) => (Some(Box::new(denoiser)), None),
+            Err(err) => (
+                None,
+                Some(format!(
+                    "Quality model unavailable, using Low Latency ({err})"
+                )),
+            ),
+        };
+
+    (
+        DspPipeline::with_mode_denoisers(INTERNAL_SAMPLE_RATE as f32, low_latency, quality),
+        warning,
+    )
+}
+
+/// Coordinates per-microphone profiles, audio device selection, DSP parameters,
+/// optional headphone monitoring, and live audio session lifecycle.
+pub struct AppController {
+    profile_path: PathBuf,
+    profiles: ProfileStore,
+    backend: Box<dyn AudioBackend>,
+    inputs: Vec<AudioDeviceInfo>,
+    outputs: Vec<AudioDeviceInfo>,
+    selected_input_id: Option<String>,
+    selected_output_id: Option<String>,
+    params: Arc<SharedParams>,
+    meters: Arc<SharedMeters>,
+    last_meters: MeterSnapshot,
+    monitor_enabled: bool,
+    monitor_device_id: Option<String>,
+    monitor_warning: Option<String>,
+    model_warning: Option<String>,
+    session: Option<Box<dyn AudioSessionHandle>>,
+    last_error: Option<String>,
+    save_dirty: bool,
+    last_param_change: Option<Instant>,
+    last_save_error: Option<String>,
+}
+
+impl AppController {
+    /// Creates a controller backed by live `cpal` audio devices and sessions.
+    pub fn new(profile_path: PathBuf) -> Self {
+        Self::with_backend(profile_path, Box::new(CpalBackend))
+    }
+
+    /// Creates a controller using an injected [`AudioBackend`] (used for testing).
+    pub fn with_backend(profile_path: PathBuf, backend: Box<dyn AudioBackend>) -> Self {
+        let profiles = ProfileStore::load(&profile_path);
+        let mut controller = Self {
+            profile_path,
+            profiles,
+            backend,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            selected_input_id: None,
+            selected_output_id: None,
+            params: Arc::new(SharedParams::default()),
+            meters: Arc::new(SharedMeters::new()),
+            last_meters: MeterSnapshot::default(),
+            // Monitor ALWAYS starts OFF and is never loaded from disk.
+            monitor_enabled: false,
+            monitor_device_id: None,
+            monitor_warning: None,
+            model_warning: None,
+            session: None,
+            last_error: None,
+            save_dirty: false,
+            last_param_change: None,
+            last_save_error: None,
+        };
+        controller.refresh_devices();
+        controller
+    }
+
+    /// Re-enumerates audio devices and reconciles selection and session state.
+    pub fn refresh_devices(&mut self) {
+        self.inputs = self.backend.enumerate_inputs();
+        self.outputs = self.backend.enumerate_outputs();
+
+        let mut need_restart = false;
+
+        // Reconcile selected input device.
+        let input_still_present = self
+            .selected_input_id
+            .as_deref()
+            .is_some_and(|id| self.inputs.iter().any(|d| d.id == id));
+        if !input_still_present {
+            let next_input = self
+                .inputs
+                .iter()
+                .find(|d| d.is_default)
+                .or_else(|| self.inputs.first())
+                .map(|d| (d.id.clone(), d.name.clone()));
+
+            match next_input {
+                Some((id, name)) => {
+                    self.selected_input_id = Some(id.clone());
+                    self.apply_profile_for_input(&id, &name);
+                }
+                None => {
+                    self.selected_input_id = None;
+                    self.stop_session();
+                }
+            }
+            need_restart = true;
+        }
+
+        // Reconcile selected output device (preferring NoiceCanceller Mic).
+        let output_still_present = self
+            .selected_output_id
+            .as_deref()
+            .is_some_and(|id| self.outputs.iter().any(|d| d.id == id));
+        if !output_still_present {
+            let next_output = devices::find_virtual_mic(&self.outputs).map(|d| d.id.clone());
+            if next_output != self.selected_output_id {
+                self.selected_output_id = next_output;
+                if self.selected_output_id.is_none() {
+                    self.stop_session();
+                    self.monitor_enabled = false;
+                    self.monitor_device_id = None;
+                }
+                need_restart = true;
+            }
+        }
+
+        // Disable monitor if its device disappeared or now collides with output.
+        if let Some(mon_id) = self.monitor_device_id.clone() {
+            let still_present = self.outputs.iter().any(|d| d.id == mon_id);
+            let collides = self.selected_output_id.as_deref() == Some(mon_id.as_str());
+            if !still_present || collides {
+                let was_enabled = self.monitor_enabled;
+                self.monitor_enabled = false;
+                self.monitor_device_id = None;
+                if was_enabled {
+                    self.monitor_warning = Some(if collides {
+                        "Monitor disabled: cannot match output device".to_owned()
+                    } else {
+                        "Monitor disabled: device disconnected".to_owned()
+                    });
+                }
+                if let Some(session) = self.session.as_mut() {
+                    let _ = session.set_monitor_device(None);
+                }
+            }
+        }
+
+        if need_restart {
+            if self.selected_input_id.is_some() && self.selected_output_id.is_some() {
+                self.start_or_restart_session();
+            } else {
+                self.stop_session();
+            }
+        } else if self.session.is_none()
+            && self.last_error.is_none()
+            && self.selected_input_id.is_some()
+            && self.selected_output_id.is_some()
+        {
+            self.start_or_restart_session();
+        }
+    }
+
+    /// Selects an input microphone, restores its saved profile, and restarts the
+    /// active session if both input and output are configured.
+    pub fn select_input(&mut self, device_id: String) {
+        if self.selected_input_id.as_deref() == Some(device_id.as_str()) {
+            return;
+        }
+        let Some(display_name) = self
+            .inputs
+            .iter()
+            .find(|d| d.id == device_id)
+            .map(|d| d.name.clone())
+        else {
+            return;
+        };
+
+        self.selected_input_id = Some(device_id.clone());
+        self.apply_profile_for_input(&device_id, &display_name);
+
+        if self.selected_output_id.is_some() {
+            self.start_or_restart_session();
+        }
+    }
+
+    /// Selects an output device and restarts the active session if configured.
+    pub fn select_output(&mut self, device_id: String) {
+        if self.selected_output_id.as_deref() == Some(device_id.as_str()) {
+            return;
+        }
+        if !self.outputs.iter().any(|d| d.id == device_id) {
+            return;
+        }
+
+        self.selected_output_id = Some(device_id.clone());
+        if self.monitor_device_id.as_deref() == Some(device_id.as_str()) {
+            let was_enabled = self.monitor_enabled;
+            self.monitor_enabled = false;
+            self.monitor_device_id = None;
+            if was_enabled {
+                self.monitor_warning =
+                    Some("Monitor disabled: cannot match output device".to_owned());
+            }
+        }
+
+        if self.selected_input_id.is_some() {
+            self.start_or_restart_session();
+        }
+    }
+
+    /// Retries starting the live audio session with the currently selected devices.
+    pub fn retry_session(&mut self) {
+        if self.selected_input_id.is_some() && self.selected_output_id.is_some() {
+            self.start_or_restart_session();
+        }
+    }
+
+    /// Toggles DSP bypass immediately without restarting the audio session.
+    pub fn set_bypass(&mut self, bypass: bool) {
+        self.params.set_bypass(bypass);
+    }
+
+    /// Updates the current microphone's profile parameters immediately in `SharedParams`
+    /// without pausing audio, and marks the store dirty for debounced disk persistence.
+    pub fn update_profile_params(
+        &mut self,
+        cleanup_pct: f32,
+        hum_cut: bool,
+        hum_freq: HumFrequency,
+        voice_boost_pct: f32,
+        mode: DenoiseMode,
+    ) {
+        let bypass = self.params.snapshot().bypass;
+        let next = DspParams {
+            bypass,
+            cleanup_pct,
+            hum_cut,
+            hum_freq,
+            voice_boost_pct,
+            mode,
+        };
+        self.params.apply(&next);
+
+        if let Some(input_id) = self.selected_input_id.clone() {
+            let display_name = self
+                .inputs
+                .iter()
+                .find(|d| d.id == input_id)
+                .map(|d| d.name.clone())
+                .unwrap_or_default();
+            let sanitized = self.params.snapshot();
+            self.profiles.upsert(
+                &input_id,
+                MicProfile::from_dsp_params(display_name, &sanitized),
+            );
+            self.mark_dirty();
+        }
+    }
+
+    /// Enables, disables, or retargets the optional headphone monitor output.
+    ///
+    /// Never persists monitor state to disk and rejects devices matching the
+    /// active output device to prevent audio feedback loops.
+    pub fn set_monitor(&mut self, enabled: bool, device_id: Option<String>) -> Result<(), String> {
+        if !enabled {
+            self.monitor_enabled = false;
+            self.monitor_device_id = device_id;
+            self.monitor_warning = None;
+            if let Some(session) = self.session.as_mut() {
+                if let Err(err) = session.set_monitor_device(None) {
+                    let msg = err.to_string();
+                    self.monitor_warning = Some(msg.clone());
+                    return Err(msg);
+                }
+            }
+            return Ok(());
+        }
+
+        let target = device_id.or_else(|| self.monitor_device_id.clone());
+        let Some(mon_id) = target else {
+            let msg = "Select a monitor output device first".to_owned();
+            self.monitor_warning = Some(msg.clone());
+            self.monitor_enabled = false;
+            return Err(msg);
+        };
+
+        if self.selected_output_id.as_deref() == Some(mon_id.as_str()) {
+            let msg = "Monitor device cannot match the virtual mic output".to_owned();
+            self.monitor_warning = Some(msg.clone());
+            self.monitor_enabled = false;
+            return Err(msg);
+        }
+
+        if let Some(session) = self.session.as_mut() {
+            if let Err(err) = session.set_monitor_device(Some(mon_id.clone())) {
+                let msg = err.to_string();
+                self.monitor_warning = Some(msg.clone());
+                self.monitor_enabled = false;
+                return Err(msg);
+            }
+        }
+
+        self.monitor_enabled = true;
+        self.monitor_device_id = Some(mon_id);
+        self.monitor_warning = None;
+        Ok(())
+    }
+
+    /// Polls session health, refreshes the cached meter snapshot, and flushes
+    /// debounced profile saves.
+    pub fn tick(&mut self) {
+        self.poll_session_state();
+        self.last_meters = self.meters.snapshot();
+        self.flush_if_due(Instant::now());
+    }
+
+    /// Immediately persists pending profile changes to disk if dirty.
+    pub fn flush_save(&mut self) {
+        if !self.save_dirty {
+            return;
+        }
+        match self.profiles.save(&self.profile_path) {
+            Ok(()) => {
+                self.save_dirty = false;
+                self.last_param_change = None;
+                self.last_save_error = None;
+            }
+            Err(err) => {
+                self.last_save_error = Some(err.to_string());
+                // Back off retries to avoid hammering a read-only or full disk every frame.
+                self.last_param_change = Some(Instant::now());
+            }
+        }
+    }
+
+    /// Computes the current high-level [`AppStatus`] for tray and UI display.
+    pub fn status(&self) -> AppStatus {
+        if let Some(err) = &self.last_error {
+            return AppStatus::Error(err.clone());
+        }
+        if self.selected_output_id.is_none() {
+            return AppStatus::DriverMissing;
+        }
+        if self.selected_input_id.is_none() {
+            return AppStatus::Error("No input microphone available".to_owned());
+        }
+        if self.params.snapshot().bypass {
+            return AppStatus::Bypassed;
+        }
+        if self.session.is_some() {
+            AppStatus::Active
+        } else {
+            AppStatus::DriverMissing
+        }
+    }
+
+    pub fn inputs(&self) -> &[AudioDeviceInfo] {
+        &self.inputs
+    }
+
+    pub fn outputs(&self) -> &[AudioDeviceInfo] {
+        &self.outputs
+    }
+
+    pub fn selected_input_id(&self) -> Option<&str> {
+        self.selected_input_id.as_deref()
+    }
+
+    pub fn selected_output_id(&self) -> Option<&str> {
+        self.selected_output_id.as_deref()
+    }
+
+    pub fn current_params(&self) -> DspParams {
+        self.params.snapshot()
+    }
+
+    pub fn current_profile(&self) -> MicProfile {
+        let display_name = self
+            .selected_input_id
+            .as_deref()
+            .and_then(|id| self.inputs.iter().find(|d| d.id == id))
+            .map(|d| d.name.clone())
+            .unwrap_or_default();
+        MicProfile::from_dsp_params(display_name, &self.params.snapshot())
+    }
+
+    pub fn shared_params(&self) -> Arc<SharedParams> {
+        Arc::clone(&self.params)
+    }
+
+    pub fn meters(&self) -> MeterSnapshot {
+        self.last_meters
+    }
+
+    pub fn shared_meters(&self) -> Arc<SharedMeters> {
+        Arc::clone(&self.meters)
+    }
+
+    pub fn monitor_enabled(&self) -> bool {
+        self.monitor_enabled
+    }
+
+    pub fn monitor_device_id(&self) -> Option<&str> {
+        self.monitor_device_id.as_deref()
+    }
+
+    pub fn monitor_warning(&self) -> Option<&str> {
+        self.monitor_warning.as_deref()
+    }
+
+    pub fn model_warning(&self) -> Option<&str> {
+        self.model_warning.as_deref()
+    }
+
+    pub fn last_save_error(&self) -> Option<&str> {
+        self.last_save_error.as_deref()
+    }
+
+    pub fn profile_path(&self) -> &Path {
+        &self.profile_path
+    }
+
+    fn apply_profile_for_input(&mut self, device_id: &str, display_name: &str) {
+        let bypass = self.params.snapshot().bypass;
+        let (profile, migrated) = self
+            .profiles
+            .get_or_default_with_migrated(device_id, display_name);
+        let dsp = profile.to_dsp_params(bypass);
+        self.params.apply(&dsp);
+        if migrated {
+            self.mark_dirty();
+        }
+    }
+
+    fn mark_dirty(&mut self) {
+        self.save_dirty = true;
+        self.last_param_change = Some(Instant::now());
+    }
+
+    fn flush_if_due(&mut self, now: Instant) {
+        if !self.save_dirty {
+            return;
+        }
+        let due = self
+            .last_param_change
+            .is_none_or(|changed| now.saturating_duration_since(changed) >= SAVE_DEBOUNCE);
+        if due {
+            self.flush_save();
+        }
+    }
+
+    fn poll_session_state(&mut self) {
+        let Some(state) = self.session.as_ref().map(|s| s.state()) else {
+            return;
+        };
+        match state {
+            SessionState::Running => {}
+            SessionState::Stopped => {
+                self.stop_session();
+            }
+            SessionState::Error(msg) => {
+                self.stop_session();
+                self.monitor_enabled = false;
+                self.last_error = Some(msg);
+            }
+        }
+    }
+
+    fn start_or_restart_session(&mut self) {
+        self.stop_session();
+        self.last_error = None;
+
+        let (Some(input_id), Some(output_id)) = (
+            self.selected_input_id.clone(),
+            self.selected_output_id.clone(),
+        ) else {
+            return;
+        };
+
+        let monitor_device_id = if self.monitor_enabled {
+            self.monitor_device_id
+                .clone()
+                .filter(|mon| mon != &output_id)
+        } else {
+            None
+        };
+
+        let config = SessionConfig {
+            input_device_id: input_id,
+            output_device_id: output_id,
+            monitor_device_id,
+            params: Arc::clone(&self.params),
+            meters: Arc::clone(&self.meters),
+        };
+
+        match self.backend.start_session(config) {
+            Ok(started) => {
+                self.session = Some(started.handle);
+                self.model_warning = started.warning;
+            }
+            Err(err) => {
+                self.monitor_enabled = false;
+                self.last_error = Some(err.to_string());
+            }
+        }
+    }
+
+    fn stop_session(&mut self) {
+        if let Some(session) = self.session.take() {
+            session.stop();
+        }
+    }
+}
+
+impl Drop for AppController {
+    fn drop(&mut self) {
+        self.flush_save();
+        self.stop_session();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use audio_engine::branding::VIRTUAL_MIC_NAME;
+    use std::sync::Mutex;
+
+    fn dev(id: &str, name: &str, is_default: bool) -> AudioDeviceInfo {
+        AudioDeviceInfo {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            is_default,
+            sample_rate: 48_000,
+            channels: 2,
+        }
+    }
+
+    struct FakeSession {
+        state: Arc<Mutex<SessionState>>,
+        monitor: Arc<Mutex<Option<String>>>,
+        stopped: Arc<Mutex<bool>>,
+    }
+
+    impl AudioSessionHandle for FakeSession {
+        fn state(&self) -> SessionState {
+            self.state.lock().unwrap().clone()
+        }
+
+        fn set_monitor_device(&mut self, device_id: Option<String>) -> Result<(), SessionError> {
+            *self.monitor.lock().unwrap() = device_id;
+            Ok(())
+        }
+
+        fn stop(self: Box<Self>) {
+            *self.stopped.lock().unwrap() = true;
+        }
+    }
+
+    struct FakeBackend {
+        inputs: Arc<Mutex<Vec<AudioDeviceInfo>>>,
+        outputs: Arc<Mutex<Vec<AudioDeviceInfo>>>,
+        starts: Arc<Mutex<u32>>,
+        last_session_state: Arc<Mutex<SessionState>>,
+        last_monitor: Arc<Mutex<Option<String>>>,
+        last_stopped: Arc<Mutex<bool>>,
+        start_warning: Arc<Mutex<Option<String>>>,
+    }
+
+    impl FakeBackend {
+        fn new(inputs: Vec<AudioDeviceInfo>, outputs: Vec<AudioDeviceInfo>) -> Self {
+            Self {
+                inputs: Arc::new(Mutex::new(inputs)),
+                outputs: Arc::new(Mutex::new(outputs)),
+                starts: Arc::new(Mutex::new(0)),
+                last_session_state: Arc::new(Mutex::new(SessionState::Running)),
+                last_monitor: Arc::new(Mutex::new(None)),
+                last_stopped: Arc::new(Mutex::new(false)),
+                start_warning: Arc::new(Mutex::new(None)),
+            }
+        }
+    }
+
+    impl AudioBackend for FakeBackend {
+        fn enumerate_inputs(&self) -> Vec<AudioDeviceInfo> {
+            self.inputs.lock().unwrap().clone()
+        }
+
+        fn enumerate_outputs(&self) -> Vec<AudioDeviceInfo> {
+            self.outputs.lock().unwrap().clone()
+        }
+
+        fn start_session(&self, config: SessionConfig) -> Result<StartedSession, SessionError> {
+            *self.starts.lock().unwrap() += 1;
+            *self.last_monitor.lock().unwrap() = config.monitor_device_id.clone();
+            *self.last_session_state.lock().unwrap() = SessionState::Running;
+            *self.last_stopped.lock().unwrap() = false;
+            Ok(StartedSession {
+                handle: Box::new(FakeSession {
+                    state: Arc::clone(&self.last_session_state),
+                    monitor: Arc::clone(&self.last_monitor),
+                    stopped: Arc::clone(&self.last_stopped),
+                }),
+                warning: self.start_warning.lock().unwrap().clone(),
+            })
+        }
+    }
+
+    #[test]
+    fn controller_defaults_monitor_off_and_flags_missing_driver() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("profiles.json");
+        let backend = FakeBackend::new(
+            vec![dev("in-1", "MacBook Mic", true)],
+            vec![dev("out-1", "MacBook Speakers", true)],
+        );
+
+        let ctrl = AppController::with_backend(path, Box::new(backend));
+        assert_eq!(ctrl.status(), AppStatus::DriverMissing);
+        assert!(!ctrl.monitor_enabled());
+        assert_eq!(ctrl.monitor_device_id(), None);
+        assert_eq!(ctrl.selected_output_id(), None);
+    }
+
+    #[test]
+    fn controller_switches_profiles_and_debounces_saves() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("profiles.json");
+
+        let mut store = ProfileStore::default();
+        store.upsert(
+            "in-studio",
+            MicProfile {
+                display_name: "Studio Mic".to_owned(),
+                cleanup_pct: 60.0,
+                hum_cut: true,
+                hum_freq: HumFrequency::Hz60,
+                voice_boost_pct: 15.0,
+                mode: DenoiseMode::Quality,
+            },
+        );
+        store.upsert(
+            "in-mac",
+            MicProfile {
+                display_name: "MacBook Mic".to_owned(),
+                cleanup_pct: 75.0,
+                hum_cut: false,
+                hum_freq: HumFrequency::Hz50,
+                voice_boost_pct: 65.0,
+                mode: DenoiseMode::LowLatency,
+            },
+        );
+        store.save(&path).expect("seed save");
+
+        let backend = FakeBackend::new(
+            vec![
+                dev("in-studio", "Studio Mic", true),
+                dev("in-mac", "MacBook Mic", false),
+            ],
+            vec![
+                dev("out-vmic", VIRTUAL_MIC_NAME, false),
+                dev("out-phones", "Headphones", true),
+            ],
+        );
+        let starts = Arc::clone(&backend.starts);
+        let mut ctrl = AppController::with_backend(path.clone(), Box::new(backend));
+
+        assert_eq!(ctrl.status(), AppStatus::Active);
+        assert!(!ctrl.monitor_enabled());
+        assert_eq!(ctrl.current_params().voice_boost_pct, 15.0);
+        assert_eq!(ctrl.current_params().mode, DenoiseMode::Quality);
+        let initial_starts = *starts.lock().unwrap();
+
+        // Bypass toggles without restarting session.
+        ctrl.set_bypass(true);
+        assert_eq!(ctrl.status(), AppStatus::Bypassed);
+        assert_eq!(*starts.lock().unwrap(), initial_starts);
+        ctrl.set_bypass(false);
+        assert_eq!(ctrl.status(), AppStatus::Active);
+
+        // Updating params applies immediately without restarting session.
+        ctrl.update_profile_params(
+            90.0,
+            false,
+            HumFrequency::Hz50,
+            40.0,
+            DenoiseMode::LowLatency,
+        );
+        assert_eq!(ctrl.current_params().cleanup_pct, 90.0);
+        assert_eq!(*starts.lock().unwrap(), initial_starts);
+
+        // Immediate tick before debounce window should not flush yet.
+        ctrl.tick();
+        let reloaded_early = ProfileStore::load(&path);
+        assert_eq!(
+            reloaded_early.get("in-studio").expect("seeded").cleanup_pct,
+            60.0
+        );
+
+        // Once debounce window elapses, tick flushes automatically.
+        ctrl.flush_if_due(Instant::now() + SAVE_DEBOUNCE);
+        let reloaded_debounced = ProfileStore::load(&path);
+        assert_eq!(
+            reloaded_debounced
+                .get("in-studio")
+                .expect("studio")
+                .cleanup_pct,
+            90.0
+        );
+
+        // Switching input restores the other mic's profile.
+        ctrl.select_input("in-mac".to_owned());
+        assert_eq!(ctrl.current_params().cleanup_pct, 75.0);
+        assert_eq!(ctrl.current_params().voice_boost_pct, 65.0);
+        assert_eq!(*starts.lock().unwrap(), initial_starts + 1);
+    }
+
+    #[test]
+    fn controller_rejects_monitor_matching_output_and_handles_session_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("profiles.json");
+        let backend = FakeBackend::new(
+            vec![dev("in-1", "Mic", true)],
+            vec![
+                dev("out-vmic", VIRTUAL_MIC_NAME, false),
+                dev("out-phones", "Headphones", true),
+            ],
+        );
+        let session_state = Arc::clone(&backend.last_session_state);
+        *backend.start_warning.lock().unwrap() = Some("pass-through fallback".to_owned());
+        let mut ctrl = AppController::with_backend(path, Box::new(backend));
+        assert_eq!(ctrl.model_warning(), Some("pass-through fallback"));
+
+        // Reject feedback loop: monitor == selected output.
+        let err = ctrl.set_monitor(true, Some("out-vmic".to_owned()));
+        assert!(err.is_err());
+        assert!(!ctrl.monitor_enabled());
+        assert!(ctrl.monitor_warning().is_some());
+
+        // Valid monitor device succeeds.
+        ctrl.set_monitor(true, Some("out-phones".to_owned()))
+            .expect("valid monitor");
+        assert!(ctrl.monitor_enabled());
+        assert_eq!(ctrl.monitor_device_id(), Some("out-phones"));
+        assert!(ctrl.monitor_warning().is_none());
+
+        // Hot-unplug error propagates through tick().
+        *session_state.lock().unwrap() =
+            SessionState::Error("Audio device disconnected".to_owned());
+        ctrl.tick();
+        assert_eq!(
+            ctrl.status(),
+            AppStatus::Error("Audio device disconnected".to_owned())
+        );
+        assert!(!ctrl.monitor_enabled());
+    }
+
+    #[test]
+    fn controller_recovers_on_refresh_and_disables_monitor_on_collision() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("profiles.json");
+        let backend = FakeBackend::new(
+            vec![dev("in-1", "Mic", true)],
+            vec![dev("out-phones", "Headphones", true)],
+        );
+        let outputs = Arc::clone(&backend.outputs);
+        let mut ctrl = AppController::with_backend(path, Box::new(backend));
+        assert_eq!(ctrl.status(), AppStatus::DriverMissing);
+
+        // Driver appears on refresh -> auto-selects and becomes Active.
+        outputs
+            .lock()
+            .unwrap()
+            .push(dev("out-vmic", VIRTUAL_MIC_NAME, false));
+        ctrl.refresh_devices();
+        assert_eq!(ctrl.status(), AppStatus::Active);
+        assert_eq!(ctrl.selected_output_id(), Some("out-vmic"));
+
+        // Enable monitor, then switch output to match it -> monitor disabled with warning.
+        ctrl.set_monitor(true, Some("out-phones".to_owned()))
+            .expect("valid monitor");
+        ctrl.select_output("out-phones".to_owned());
+        assert!(!ctrl.monitor_enabled());
+        assert_eq!(ctrl.monitor_device_id(), None);
+        assert!(ctrl.monitor_warning().is_some());
+    }
+
+    #[test]
+    fn controller_flushes_pending_save_on_drop() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("profiles.json");
+        let backend = FakeBackend::new(
+            vec![dev("in-1", "Mic", true)],
+            vec![dev("out-vmic", VIRTUAL_MIC_NAME, false)],
+        );
+        {
+            let mut ctrl = AppController::with_backend(path.clone(), Box::new(backend));
+            ctrl.update_profile_params(42.0, false, HumFrequency::Hz50, 88.0, DenoiseMode::Quality);
+        }
+        let reloaded = ProfileStore::load(&path);
+        let saved = reloaded.get("in-1").expect("saved on drop");
+        assert_eq!(saved.cleanup_pct, 42.0);
+        assert_eq!(saved.voice_boost_pct, 88.0);
+        assert_eq!(saved.mode, DenoiseMode::Quality);
+    }
+}
