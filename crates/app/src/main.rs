@@ -1,6 +1,160 @@
+//! Desktop menu-bar application entry point for NoiceCanceller.
+
 pub mod controller;
 pub mod profiles;
+pub mod tray;
+pub mod ui;
 
-fn main() {
-    let _ = audio_engine::branding::APP_NAME;
+use std::time::Duration;
+
+use audio_engine::branding;
+use eframe::egui;
+
+use crate::controller::AppController;
+use crate::profiles::ProfileStore;
+use crate::tray::{TrayEvent, TrayHandle};
+
+const VISIBLE_POLL_INTERVAL: Duration = Duration::from_millis(33);
+const HIDDEN_POLL_INTERVAL: Duration = Duration::from_millis(120);
+
+struct NoiceCancellerApp {
+    controller: AppController,
+    tray: Option<TrayHandle>,
+    tray_init_attempted: bool,
+    tray_error: Option<String>,
+    window_visible: bool,
+    quitting: bool,
+}
+
+impl NoiceCancellerApp {
+    fn new() -> Self {
+        let controller = AppController::new(ProfileStore::default_path());
+        Self {
+            controller,
+            tray: None,
+            tray_init_attempted: false,
+            tray_error: None,
+            window_visible: true,
+            quitting: false,
+        }
+    }
+
+    fn ensure_tray(&mut self) {
+        if self.tray_init_attempted {
+            return;
+        }
+        self.tray_init_attempted = true;
+        match TrayHandle::new(self.controller.status()) {
+            Ok(handle) => self.tray = Some(handle),
+            Err(err) => {
+                self.tray_error = Some(err);
+                self.window_visible = true;
+            }
+        }
+    }
+
+    fn handle_tray_events(&mut self, ctx: &egui::Context) {
+        let Some(tray) = self.tray.as_ref() else {
+            return;
+        };
+        let events = tray.poll_events();
+        for event in events {
+            match event {
+                TrayEvent::ToggleWindow => {
+                    self.window_visible = !self.window_visible;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(self.window_visible));
+                    if self.window_visible {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    }
+                }
+                TrayEvent::ToggleBypass => {
+                    let next_bypass = !self.controller.current_params().bypass;
+                    self.controller.set_bypass(next_bypass);
+                }
+                TrayEvent::Quit => {
+                    self.quitting = true;
+                    self.controller.flush_save();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+    }
+}
+
+impl eframe::App for NoiceCancellerApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // On macOS, tray-icon must initialize on the main thread after the event loop is running.
+        self.ensure_tray();
+
+        self.controller.tick();
+        self.handle_tray_events(ctx);
+
+        if let Some(tray) = self.tray.as_mut() {
+            tray.update_status(self.controller.status());
+        }
+
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if !self.quitting && self.tray.is_some() {
+                self.window_visible = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            } else {
+                self.controller.flush_save();
+            }
+        }
+
+        let interval = if self.window_visible {
+            VISIBLE_POLL_INTERVAL
+        } else {
+            HIDDEN_POLL_INTERVAL
+        };
+        ctx.request_repaint_after(interval);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let panel_frame = egui::Frame::central_panel(&ui.ctx().global_style())
+            .inner_margin(egui::Margin::same(12));
+
+        egui::CentralPanel::default()
+            .frame(panel_frame)
+            .show(ui, |ui| {
+                if let Some(err) = &self.tray_error {
+                    ui.label(
+                        egui::RichText::new(format!("Tray unavailable: {err}"))
+                            .small()
+                            .color(egui::Color32::from_rgb(0xEF, 0x44, 0x44)),
+                    );
+                    ui.separator();
+                }
+                ui::render_popover(ui, &mut self.controller);
+            });
+    }
+
+    fn on_exit(&mut self) {
+        self.controller.flush_save();
+    }
+}
+
+fn main() -> eframe::Result<()> {
+    // Do not install a global `log` subscriber: `deep-filter-rt` logs internally on the audio thread.
+    let viewport = egui::ViewportBuilder::default()
+        .with_title(branding::APP_NAME)
+        .with_app_id(branding::APP_BUNDLE_ID)
+        .with_inner_size([ui::WINDOW_WIDTH, ui::WINDOW_HEIGHT])
+        .with_resizable(false)
+        .with_minimize_button(false)
+        .with_maximize_button(false)
+        .with_always_on_top()
+        .with_visible(true);
+
+    let options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        branding::APP_NAME,
+        options,
+        Box::new(|_cc| Ok(Box::new(NoiceCancellerApp::new()))),
+    )
 }

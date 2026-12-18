@@ -1,4 +1,5 @@
 /target
+dist/
 driver-macos/build/
 *.wav
 .DS_Store
