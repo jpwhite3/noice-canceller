@@ -9,7 +9,26 @@ use crate::controller::{AppController, AppStatus};
 pub const WINDOW_WIDTH: f32 = 340.0;
 
 /// Default popover window height in logical points.
-pub const WINDOW_HEIGHT: f32 = 396.0;
+pub const WINDOW_HEIGHT: f32 = 412.0;
+
+/// Formatted version/build string shown in the popover footer.
+pub fn build_version_label() -> String {
+    format!(
+        "v{}+{} ({})",
+        env!("CARGO_PKG_VERSION"),
+        env!("BUILD_NUMBER"),
+        env!("BUILD_GIT_SHA")
+    )
+}
+
+fn build_version_tooltip() -> String {
+    format!(
+        "Build {} · {} · {}",
+        env!("BUILD_NUMBER"),
+        env!("BUILD_GIT_SHA"),
+        env!("BUILD_TIME")
+    )
+}
 
 const METER_MIN_DB: f32 = -60.0;
 const METER_MAX_DB: f32 = 0.0;
@@ -62,6 +81,11 @@ pub fn render_popover(ui: &mut egui::Ui, controller: &mut AppController) {
             ui.separator();
 
             render_monitor_controls(ui, controller);
+            ui.add_space(2.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(build_version_label()).small().weak())
+                    .on_hover_text(build_version_tooltip());
+            });
         });
 }
 
@@ -594,5 +618,13 @@ mod tests {
             "Studio Mic"
         );
         assert_eq!(input_combo_label(false, None, &inputs), "No microphone");
+    }
+
+    #[test]
+    fn build_version_label_includes_version_number_and_sha() {
+        let label = build_version_label();
+        assert!(label.contains(env!("CARGO_PKG_VERSION")));
+        assert!(label.contains(&format!("+{}", env!("BUILD_NUMBER"))));
+        assert!(label.contains(env!("BUILD_GIT_SHA")));
     }
 }

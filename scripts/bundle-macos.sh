@@ -14,6 +14,7 @@ extract_rust_const() {
 APP_NAME="$(extract_rust_const APP_NAME)"
 APP_BUNDLE_ID="$(extract_rust_const APP_BUNDLE_ID)"
 APP_VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "${WORKSPACE_TOML}" | head -n 1)"
+BUILD_NUMBER="$(git -C "${REPO_ROOT}" rev-list --count HEAD 2>/dev/null || echo "${APP_VERSION}")"
 
 if [[ -z "${APP_NAME}" || -z "${APP_BUNDLE_ID}" || -z "${APP_VERSION}" ]]; then
   echo "Failed to read APP_NAME, APP_BUNDLE_ID, or version from project metadata" >&2
@@ -74,7 +75,7 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
   <key>CFBundleShortVersionString</key>
   <string>${APP_VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>${APP_VERSION}</string>
+  <string>${BUILD_NUMBER}</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>LSUIElement</key>
