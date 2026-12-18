@@ -105,10 +105,11 @@ pub struct SpscConsumer {
 impl SpscConsumer {
     /// Pops samples into `out` while bounding clock-drift latency.
     ///
-    /// When buffer fill exceeds `max_fill`, drops excess samples gently at a
-    /// low-energy point to bring latency back toward `target_fill`. On underrun,
-    /// fills the remainder of `out` by fading smoothly from the last output
-    /// sample to `0.0`.
+    /// When buffer fill exceeds `max_fill`, drops excess samples gently at the
+    /// sample closest to the last output sample to bring latency back toward
+    /// `target_fill` with minimal splice click. On underrun, fills the
+    /// remainder of `out` by fading smoothly from the last output sample to
+    /// `0.0`.
     ///
     /// Returns the number of real samples popped from the ring buffer.
     pub fn pop_with_drift(
@@ -123,7 +124,13 @@ impl SpscConsumer {
 
         let fill_before = self.inner.occupied_len();
         if fill_before > max_fill {
-            let drop_count = self.choose_drop_count(fill_before, out.len(), target_fill, max_fill);
+            let target = if self.last_sample.is_finite() {
+                self.last_sample
+            } else {
+                0.0
+            };
+            let drop_count =
+                self.choose_drop_count(fill_before, out.len(), target_fill, max_fill, target);
             let dropped = self.inner.skip(drop_count);
             if dropped > 0 {
                 self.stats
@@ -171,14 +178,16 @@ impl SpscConsumer {
         self.inner.occupied_len()
     }
 
-    /// Selects a drop count around the goal fill that lands at the lowest-amplitude
-    /// sample within a small search window, keeping the splice click minimal.
+    /// Selects a drop count around the goal fill that lands at the sample
+    /// closest to `target` within a small search window, keeping the splice
+    /// click minimal relative to the previous output sample.
     fn choose_drop_count(
         &self,
         fill_before: usize,
         out_len: usize,
         target_fill: usize,
         max_fill: usize,
+        target: f32,
     ) -> usize {
         let min_drop = fill_before.saturating_sub(max_fill);
         let keep_goal = target_fill.min(max_fill).max(out_len.min(max_fill));
@@ -209,19 +218,19 @@ impl SpscConsumer {
         };
 
         let mut best_idx = search_start;
-        let mut best_amp = f32::INFINITY;
+        let mut best_delta = f32::INFINITY;
         let mut best_dist = usize::MAX;
 
         for idx in search_start..=search_end {
             let s = sample_at(idx);
-            let amp = if s.is_finite() {
-                s.abs()
+            let delta = if s.is_finite() {
+                (s - target).abs()
             } else {
                 f32::INFINITY
             };
             let dist = idx.abs_diff(goal_drop);
-            if amp < best_amp || (amp == best_amp && dist < best_dist) {
-                best_amp = amp;
+            if delta < best_delta || (delta == best_delta && dist < best_dist) {
+                best_delta = delta;
                 best_dist = dist;
                 best_idx = idx;
             }
@@ -339,5 +348,33 @@ mod tests {
 
         let mut out = [0.0f32; 8];
         assert_eq!(cons.pop_with_drift(&mut out, 4, 6), 6);
+    }
+
+    #[test]
+    fn drift_drop_prefers_continuity_with_last_sample() {
+        let (mut prod, mut cons, stats) = SpscBridge::new(64);
+        let target_fill = 16;
+        let max_fill = 20;
+        let mut out = [0.0f32; 8];
+
+        // Prime last_sample to 0.5.
+        prod.push_lossy(&[0.5f32; 8]);
+        assert_eq!(cons.pop_with_drift(&mut out, target_fill, max_fill), 8);
+        assert_eq!(out[7], 0.5);
+
+        // Push 24 samples so fill_before (24) > max_fill (20), with goal_drop = 8.
+        // Place a zero crossing at index 7 and a sample matching last_sample (0.52) at index 9.
+        let mut burst = vec![-0.8f32; 24];
+        burst[7] = 0.0;
+        burst[9] = 0.52;
+        assert_eq!(prod.push_lossy(&burst), 24);
+
+        assert_eq!(cons.pop_with_drift(&mut out, target_fill, max_fill), 8);
+        assert!(
+            (out[0] - 0.52).abs() < 1e-6,
+            "expected drift splice to keep 0.52 (continuous with 0.5), got {}",
+            out[0]
+        );
+        assert_eq!(stats.snapshot().dropped_samples, 9);
     }
 }
