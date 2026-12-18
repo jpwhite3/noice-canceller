@@ -17,6 +17,61 @@ pub enum TrayEvent {
     Quit,
 }
 
+/// Tracks left/right press state so simultaneous left+right clicks and
+/// right-clicks (macOS two-finger tap) toggle bypass cleanly.
+#[derive(Default)]
+struct TrayClickTracker {
+    left_down: bool,
+    right_down: bool,
+    chord_triggered: bool,
+}
+
+impl TrayClickTracker {
+    fn handle(&mut self, button: MouseButton, state: MouseButtonState) -> Option<TrayEvent> {
+        match (button, state) {
+            (MouseButton::Left, MouseButtonState::Down) => {
+                self.left_down = true;
+                if self.right_down && !self.chord_triggered {
+                    self.chord_triggered = true;
+                    return Some(TrayEvent::ToggleBypass);
+                }
+                None
+            }
+            (MouseButton::Right, MouseButtonState::Down) => {
+                self.right_down = true;
+                if self.left_down && !self.chord_triggered {
+                    self.chord_triggered = true;
+                    return Some(TrayEvent::ToggleBypass);
+                }
+                None
+            }
+            (MouseButton::Left, MouseButtonState::Up) => {
+                self.left_down = false;
+                if self.chord_triggered {
+                    if !self.right_down {
+                        self.chord_triggered = false;
+                    }
+                    None
+                } else {
+                    Some(TrayEvent::ToggleWindow)
+                }
+            }
+            (MouseButton::Right, MouseButtonState::Up) => {
+                self.right_down = false;
+                if self.chord_triggered {
+                    if !self.left_down {
+                        self.chord_triggered = false;
+                    }
+                    None
+                } else {
+                    Some(TrayEvent::ToggleBypass)
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Manages the native menu-bar icon, context menu, and status tinting.
 pub struct TrayHandle {
     tray: TrayIcon,
@@ -26,6 +81,7 @@ pub struct TrayHandle {
     toggle_bypass_id: MenuId,
     quit_id: MenuId,
     last_status: AppStatus,
+    clicks: TrayClickTracker,
 }
 
 impl TrayHandle {
@@ -67,6 +123,8 @@ impl TrayHandle {
             .with_menu_on_left_click(false)
             .build()
             .map_err(|err| format!("failed to create tray icon: {err}"))?;
+        // Secondary click (macOS two-finger tap) toggles bypass instead of opening the menu.
+        tray.set_show_menu_on_right_click(false);
 
         Ok(Self {
             tray,
@@ -76,6 +134,7 @@ impl TrayHandle {
             toggle_bypass_id,
             quit_id,
             last_status: status,
+            clicks: TrayClickTracker::default(),
         })
     }
 
@@ -94,19 +153,21 @@ impl TrayHandle {
     }
 
     /// Drains all pending tray icon and menu events.
-    pub fn poll_events(&self) -> Vec<TrayEvent> {
+    pub fn poll_events(&mut self) -> Vec<TrayEvent> {
         let mut events = Vec::new();
 
         for icon_event in TrayIconEvent::receiver().try_iter() {
             if let TrayIconEvent::Click {
                 id,
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
+                button,
+                button_state,
                 ..
             } = icon_event
             {
                 if id == self.tray.id() {
-                    events.push(TrayEvent::ToggleWindow);
+                    if let Some(ev) = self.clicks.handle(button, button_state) {
+                        events.push(ev);
+                    }
                 }
             }
         }
@@ -266,6 +327,76 @@ mod tests {
         assert_eq!(
             bypass_menu_text(&AppStatus::Bypassed),
             "Resume Noise Cleanup"
+        );
+    }
+
+    #[test]
+    fn click_tracker_toggles_bypass_on_right_click_and_both_buttons() {
+        // Left click toggles panel window.
+        let mut tracker = TrayClickTracker::default();
+        assert_eq!(
+            tracker.handle(MouseButton::Left, MouseButtonState::Down),
+            None
+        );
+        assert_eq!(
+            tracker.handle(MouseButton::Left, MouseButtonState::Up),
+            Some(TrayEvent::ToggleWindow)
+        );
+
+        // Right click (macOS two-finger tap) toggles bypass once.
+        assert_eq!(
+            tracker.handle(MouseButton::Right, MouseButtonState::Down),
+            None
+        );
+        assert_eq!(
+            tracker.handle(MouseButton::Right, MouseButtonState::Up),
+            Some(TrayEvent::ToggleBypass)
+        );
+
+        // Simultaneous left + right click (left first) toggles bypass once, never panel.
+        assert_eq!(
+            tracker.handle(MouseButton::Left, MouseButtonState::Down),
+            None
+        );
+        assert_eq!(
+            tracker.handle(MouseButton::Right, MouseButtonState::Down),
+            Some(TrayEvent::ToggleBypass)
+        );
+        assert_eq!(
+            tracker.handle(MouseButton::Left, MouseButtonState::Up),
+            None
+        );
+        assert_eq!(
+            tracker.handle(MouseButton::Right, MouseButtonState::Up),
+            None
+        );
+
+        // Simultaneous right + left click (right first) toggles bypass once, never panel.
+        assert_eq!(
+            tracker.handle(MouseButton::Right, MouseButtonState::Down),
+            None
+        );
+        assert_eq!(
+            tracker.handle(MouseButton::Left, MouseButtonState::Down),
+            Some(TrayEvent::ToggleBypass)
+        );
+        assert_eq!(
+            tracker.handle(MouseButton::Right, MouseButtonState::Up),
+            None
+        );
+        assert_eq!(
+            tracker.handle(MouseButton::Left, MouseButtonState::Up),
+            None
+        );
+
+        // Subsequent normal left click works cleanly after chord reset.
+        assert_eq!(
+            tracker.handle(MouseButton::Left, MouseButtonState::Down),
+            None
+        );
+        assert_eq!(
+            tracker.handle(MouseButton::Left, MouseButtonState::Up),
+            Some(TrayEvent::ToggleWindow)
         );
     }
 }

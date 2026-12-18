@@ -54,7 +54,7 @@ impl NoiceCancellerApp {
     }
 
     fn handle_tray_events(&mut self, ctx: &egui::Context) {
-        let Some(tray) = self.tray.as_ref() else {
+        let Some(tray) = self.tray.as_mut() else {
             return;
         };
         let events = tray.poll_events();
@@ -126,7 +126,11 @@ impl eframe::App for NoiceCancellerApp {
                     );
                     ui.separator();
                 }
-                ui::render_popover(ui, &mut self.controller);
+                if ui::render_popover(ui, &mut self.controller) {
+                    self.quitting = true;
+                    self.controller.flush_save();
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             });
     }
 

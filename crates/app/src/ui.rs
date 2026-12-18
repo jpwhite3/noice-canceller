@@ -58,10 +58,13 @@ pub fn status_label_and_color(status: &AppStatus) -> (&'static str, Color32) {
 }
 
 /// Renders the NoiceCanceller popover control panel against `controller`.
-pub fn render_popover(ui: &mut egui::Ui, controller: &mut AppController) {
+///
+/// Returns `true` if the user clicked the Quit button in the footer.
+pub fn render_popover(ui: &mut egui::Ui, controller: &mut AppController) -> bool {
     let status = controller.status();
     let params = controller.current_params();
     let meters = controller.meters();
+    let mut quit_clicked = false;
 
     egui::ScrollArea::vertical()
         .auto_shrink([false, true])
@@ -82,11 +85,18 @@ pub fn render_popover(ui: &mut egui::Ui, controller: &mut AppController) {
 
             render_monitor_controls(ui, controller);
             ui.add_space(2.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(build_version_label()).small().weak())
-                    .on_hover_text(build_version_tooltip());
+            ui.horizontal(|ui| {
+                if ui.small_button("Quit").clicked() {
+                    quit_clicked = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(build_version_label()).small().weak())
+                        .on_hover_text(build_version_tooltip());
+                });
             });
         });
+
+    quit_clicked
 }
 
 fn render_top_bar(
