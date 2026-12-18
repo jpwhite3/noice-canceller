@@ -149,17 +149,26 @@ fn pipeline_bypass_toggle_has_no_step_discontinuity() {
     let mut input = [0.0_f32; FRAME_SIZE];
     let mut output = [0.0_f32; FRAME_SIZE];
 
-    // Warm up voice leveler on a quiet 1 kHz sine (-28 dBFS) so processed gain >> 1.0.
+    // Warm up voice leveler on a quiet 1 kHz sine (-28 dBFS) shifted by +pi/2 so frame
+    // boundaries land directly on the positive peak (|input[0]| == amp).
+    let freq_hz = 1_000.0;
     let amp = 0.056;
+    let phase = std::f32::consts::FRAC_PI_2;
     for frame in 0..40 {
-        fill_sine(&mut input, 1_000.0, amp, frame * FRAME_SIZE);
+        for (i, sample) in input.iter_mut().enumerate() {
+            let t = (frame * FRAME_SIZE + i) as f32 / sr;
+            *sample = amp * (TAU * freq_hz * t + phase).sin();
+        }
         let _ = pipeline.process_frame(&input, &mut output, &active_params);
     }
     let last_active_sample = output[FRAME_SIZE - 1];
     let active_rms = frame_rms(&output);
 
-    // Toggle bypass ON mid-sine wave.
-    fill_sine(&mut input, 1_000.0, amp, 40 * FRAME_SIZE);
+    // Toggle bypass ON at the peak of the sine wave.
+    for (i, sample) in input.iter_mut().enumerate() {
+        let t = (40 * FRAME_SIZE + i) as f32 / sr;
+        *sample = amp * (TAU * freq_hz * t + phase).sin();
+    }
     let _ = pipeline.process_frame(&input, &mut output, &bypass_params);
 
     // Verify there really was a substantial gain difference before toggling.
@@ -177,7 +186,15 @@ fn pipeline_bypass_toggle_has_no_step_discontinuity() {
         .fold(boundary_delta, f32::max);
 
     // Expected max step for a boosted 1 kHz sine is ~amp_boosted * TAU * 1000 / 48000.
-    let max_allowed_step = (active_rms * std::f32::consts::SQRT_2) * (TAU * 1_000.0 / sr) + 0.01;
+    let max_allowed_step = (active_rms * std::f32::consts::SQRT_2) * (TAU * freq_hz / sr) + 0.01;
+
+    // Prove an unsmoothed bypass switch at this peak would violate max_allowed_step.
+    let unsmoothed_step = (last_active_sample - input[0]).abs();
+    assert!(
+        unsmoothed_step > max_allowed_step * 2.0,
+        "test setup must produce a large unsmoothed step at the toggle boundary: unsmoothed_step={unsmoothed_step:.5}, max_allowed_step={max_allowed_step:.5}"
+    );
+
     assert!(
         max_frame_delta <= max_allowed_step,
         "step discontinuity detected on bypass toggle: max_delta={max_frame_delta:.5}, allowed={max_allowed_step:.5}, boundary_delta={boundary_delta:.5}"
