@@ -2,12 +2,14 @@
 
 pub mod branding;
 pub mod denoiser;
+pub mod devices;
 pub mod filters;
 pub mod leveler;
 pub mod params;
 pub mod pipeline;
 pub mod resample;
 pub mod ring;
+pub mod session;
 
 pub use params::{DenoiseMode, DspParams, HumFrequency, MeterSnapshot, SharedMeters, SharedParams};
 
