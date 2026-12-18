@@ -1,6 +1,7 @@
 //! Core cross-platform DSP engine and shared lock-free state for NoiceCanceller.
 
 pub mod branding;
+pub mod denoiser;
 pub mod filters;
 pub mod leveler;
 pub mod params;
