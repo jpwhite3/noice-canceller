@@ -21,8 +21,19 @@ const QUALITY_MODEL_FILENAME: &str = "DeepFilterNet3_onnx.tar.gz";
 
 /// DeepFilterNet3 denoiser using `deep_filter_rt::tract::DfTract` with pre-allocated buffers.
 ///
-/// `process_frame` is lock-free, allocation-free, and sanitizes/clamps all input and output
-/// samples to finite values in `[-1.0, 1.0]`.
+/// The wrapper pre-allocates its `Array2<f32>` input/output buffers so it performs no heap
+/// allocations or locking in `process_frame`, and sanitizes/clamps all input and output samples
+/// to finite values in `[-1.0, 1.0]`.
+///
+/// # Real-time caveats
+///
+/// - **Internal inference allocations:** While wrapper buffers are pre-allocated and
+///   `deep-filter-rt` reuses its STFT/rolling spectrum buffers, internal allocations inside
+///   `tract_core::TypedSimpleState::run` have not been eliminated or audited.
+/// - **Logging:** `deep-filter-rt` internally invokes `log::warn!` (when peak > `0.9999` or
+///   attenuation limit < `0.01 dB`), `log::debug!` (in `set_atten_lim`), and `log::trace!`
+///   (in `process_raw`). Applications installing a global `log` subscriber must suppress or
+///   filter out the `deep_filter_rt` target to prevent I/O/locking on the audio callback thread.
 pub struct DeepFilterDenoiser {
     tract: DfTract,
     initial_tract: DfTract,
@@ -30,6 +41,7 @@ pub struct DeepFilterDenoiser {
     input_buf: Array2<f32>,
     output_buf: Array2<f32>,
     cleanup_pct: f32,
+    last_atten_lim_db: f32,
 }
 
 impl DeepFilterDenoiser {
@@ -38,8 +50,8 @@ impl DeepFilterDenoiser {
     pub fn from_bytes(model_tar_gz: &[u8], mode: DenoiseMode) -> Result<Self, DenoiserError> {
         let df_params = parse_model_tar_gz(model_tar_gz)?;
         let default_cleanup = DspParams::default().cleanup_pct;
-        let runtime_params = RuntimeParams::default_with_ch(1)
-            .with_atten_lim(cleanup_pct_to_atten_lim_db(default_cleanup));
+        let initial_atten_db = cleanup_pct_to_atten_lim_db(default_cleanup);
+        let runtime_params = RuntimeParams::default_with_ch(1).with_atten_lim(initial_atten_db);
 
         let tract = DfTract::new(df_params, &runtime_params)
             .map_err(|err| DenoiserError::ModelLoad(format!("{err:#}")))?;
@@ -66,6 +78,7 @@ impl DeepFilterDenoiser {
             input_buf: Array2::zeros((1, FRAME_SIZE)),
             output_buf: Array2::zeros((1, FRAME_SIZE)),
             cleanup_pct: default_cleanup,
+            last_atten_lim_db: initial_atten_db,
         })
     }
 
@@ -121,8 +134,11 @@ impl Denoiser for DeepFilterDenoiser {
     fn set_cleanup_pct(&mut self, pct: f32) {
         let sanitized = sanitize_pct(pct);
         self.cleanup_pct = sanitized;
-        self.tract
-            .set_atten_lim(cleanup_pct_to_atten_lim_db(sanitized));
+        let atten_db = cleanup_pct_to_atten_lim_db(sanitized);
+        if (atten_db - self.last_atten_lim_db).abs() > 1e-3 {
+            self.last_atten_lim_db = atten_db;
+            self.tract.set_atten_lim(atten_db);
+        }
     }
 
     fn process_frame(&mut self, input: &[f32], output: &mut [f32]) -> Result<f32, DenoiserError> {
@@ -158,7 +174,9 @@ impl Denoiser for DeepFilterDenoiser {
 
     fn reset(&mut self) {
         let mut fresh = self.initial_tract.clone();
-        fresh.set_atten_lim(cleanup_pct_to_atten_lim_db(self.cleanup_pct));
+        let atten_db = cleanup_pct_to_atten_lim_db(self.cleanup_pct);
+        fresh.set_atten_lim(atten_db);
+        self.last_atten_lim_db = atten_db;
         self.tract = fresh;
         self.input_buf.fill(0.0);
         self.output_buf.fill(0.0);

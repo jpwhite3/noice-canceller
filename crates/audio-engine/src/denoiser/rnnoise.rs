@@ -19,6 +19,7 @@ pub struct RnnoiseDenoiser {
     input_buf: [f32; FRAME_SIZE],
     output_buf: [f32; FRAME_SIZE],
     cleanup_pct: f32,
+    last_vad_prob: f32,
 }
 
 impl RnnoiseDenoiser {
@@ -29,7 +30,13 @@ impl RnnoiseDenoiser {
             input_buf: [0.0; FRAME_SIZE],
             output_buf: [0.0; FRAME_SIZE],
             cleanup_pct: DspParams::default().cleanup_pct,
+            last_vad_prob: 0.0,
         }
+    }
+
+    /// Returns the voice-activity probability (`0.0..=1.0`) from the most recent processed frame.
+    pub fn last_vad_prob(&self) -> f32 {
+        self.last_vad_prob
     }
 }
 
@@ -74,13 +81,20 @@ impl Denoiser for RnnoiseDenoiser {
             *dst = sanitize_sample(dry * dry_s + wet * wet_s);
         }
 
-        Ok(if vad_prob.is_finite() { vad_prob } else { 0.0 })
+        self.last_vad_prob = if vad_prob.is_finite() {
+            vad_prob.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+
+        Ok(0.0)
     }
 
     fn reset(&mut self) {
         self.state = DenoiseState::new();
         self.input_buf.fill(0.0);
         self.output_buf.fill(0.0);
+        self.last_vad_prob = 0.0;
     }
 }
 
@@ -109,10 +123,14 @@ mod tests {
         let mut d = RnnoiseDenoiser::new();
         let input = vec![0.1_f32; FRAME_SIZE];
         let mut output = vec![0.0_f32; FRAME_SIZE];
-        let vad = d.process_frame(&input, &mut output).expect("rnnoise ok");
-        assert!(vad.is_finite());
+        let lsnr = d.process_frame(&input, &mut output).expect("rnnoise ok");
+        assert_eq!(lsnr, 0.0);
+        assert!((0.0..=1.0).contains(&d.last_vad_prob()));
         assert!(output
             .iter()
             .all(|s| s.is_finite() && (-1.0..=1.0).contains(s)));
+
+        d.reset();
+        assert_eq!(d.last_vad_prob(), 0.0);
     }
 }
