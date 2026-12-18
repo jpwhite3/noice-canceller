@@ -21,6 +21,8 @@ pub enum TrayEvent {
 /// Manages the native menu-bar icon, context menu, and status tinting.
 pub struct TrayHandle {
     tray: TrayIcon,
+    #[cfg(target_os = "macos")]
+    menu: Menu,
     status_item: MenuItem,
     toggle_window_id: MenuId,
     bypass_item: MenuItem,
@@ -64,13 +66,20 @@ impl TrayHandle {
             .with_autosave_name(format!("{}.tray", branding::APP_BUNDLE_ID))
             .with_tooltip(status_tooltip(&status))
             .with_icon(icon)
-            .with_menu(Box::new(menu))
+            .with_menu(Box::new(menu.clone()))
             .with_menu_on_left_click(false)
             .build()
             .map_err(|err| format!("failed to create tray icon: {err}"))?;
 
+        #[cfg(target_os = "macos")]
+        // Show the context menu manually at the cursor so multi-display setups
+        // open the menu on the display where the user clicked instead of the primary screen.
+        tray.set_show_menu_on_right_click(false);
+
         Ok(Self {
             tray,
+            #[cfg(target_os = "macos")]
+            menu,
             status_item,
             toggle_window_id,
             bypass_item,
@@ -97,19 +106,31 @@ impl TrayHandle {
     /// Drains all pending tray icon and menu events.
     pub fn poll_events(&self) -> Vec<TrayEvent> {
         let mut events = Vec::new();
+        #[cfg(target_os = "macos")]
+        let mut show_menu_at_cursor = false;
 
         for icon_event in TrayIconEvent::receiver().try_iter() {
             if let TrayIconEvent::Click {
                 id,
-                button: MouseButton::Left,
+                button,
                 button_state: MouseButtonState::Up,
                 ..
             } = icon_event
             {
                 if id == self.tray.id() {
-                    events.push(TrayEvent::ToggleWindow);
+                    match button {
+                        MouseButton::Left => events.push(TrayEvent::ToggleWindow),
+                        #[cfg(target_os = "macos")]
+                        MouseButton::Right => show_menu_at_cursor = true,
+                        _ => {}
+                    }
                 }
             }
+        }
+
+        #[cfg(target_os = "macos")]
+        if show_menu_at_cursor {
+            self.show_menu_at_cursor();
         }
 
         for menu_event in MenuEvent::receiver().try_iter() {
@@ -123,6 +144,30 @@ impl TrayHandle {
         }
 
         events
+    }
+
+    #[cfg(target_os = "macos")]
+    fn show_menu_at_cursor(&self) {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::{NSEvent, NSMenu};
+        use tray_icon::menu::ContextMenu;
+
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+
+        let location = NSEvent::mouseLocation();
+        let ns_menu_ptr = self.menu.ns_menu().cast::<NSMenu>();
+        if let Some(ns_menu) = unsafe { ns_menu_ptr.as_ref() } {
+            ns_menu.popUpMenuPositioningItem_atLocation_inView(None, location, None);
+        }
+
+        // `tray-icon` highlights the button on rightMouseDown without clearing it on rightMouseUp.
+        if let Some(status_item) = self.tray.ns_status_item() {
+            if let Some(button) = status_item.button(mtm) {
+                button.highlight(false);
+            }
+        }
     }
 }
 
