@@ -38,15 +38,20 @@ pub struct StartedSession {
 /// Abstract handle to a running audio session (real `cpal` or fake for tests).
 pub trait AudioSessionHandle: Send {
     fn state(&self) -> SessionState;
+    fn take_monitor_disconnected(&mut self) -> bool;
     fn set_monitor_device(&mut self, device_id: Option<String>) -> Result<(), SessionError>;
-    fn stop(self: Box<Self>);
+    fn stop(self: Box<Self>) -> Option<DspPipeline>;
 }
 
 /// Injectable device enumeration and session factory backend.
 pub trait AudioBackend: Send {
     fn enumerate_inputs(&self) -> Vec<AudioDeviceInfo>;
     fn enumerate_outputs(&self) -> Vec<AudioDeviceInfo>;
-    fn start_session(&self, config: SessionConfig) -> Result<StartedSession, SessionError>;
+    fn start_session(
+        &self,
+        config: SessionConfig,
+        cached_pipeline: Option<DspPipeline>,
+    ) -> Result<StartedSession, SessionError>;
 }
 
 struct CpalSessionHandle(Option<AudioSession>);
@@ -59,6 +64,13 @@ impl AudioSessionHandle for CpalSessionHandle {
         }
     }
 
+    fn take_monitor_disconnected(&mut self) -> bool {
+        match &mut self.0 {
+            Some(session) => session.take_monitor_disconnected(),
+            None => false,
+        }
+    }
+
     fn set_monitor_device(&mut self, device_id: Option<String>) -> Result<(), SessionError> {
         match &mut self.0 {
             Some(session) => session.set_monitor_device(device_id),
@@ -66,10 +78,8 @@ impl AudioSessionHandle for CpalSessionHandle {
         }
     }
 
-    fn stop(mut self: Box<Self>) {
-        if let Some(session) = self.0.take() {
-            session.stop();
-        }
+    fn stop(mut self: Box<Self>) -> Option<DspPipeline> {
+        self.0.take().and_then(AudioSession::stop)
     }
 }
 
@@ -84,8 +94,18 @@ impl AudioBackend for CpalBackend {
         enumerate_output_devices()
     }
 
-    fn start_session(&self, config: SessionConfig) -> Result<StartedSession, SessionError> {
-        let (pipeline, warning) = build_default_pipeline();
+    fn start_session(
+        &self,
+        config: SessionConfig,
+        cached_pipeline: Option<DspPipeline>,
+    ) -> Result<StartedSession, SessionError> {
+        let (pipeline, warning) = match cached_pipeline {
+            Some(mut pipeline) => {
+                pipeline.reset();
+                (pipeline, None)
+            }
+            None => build_default_pipeline(),
+        };
         let session = AudioSession::start(config, pipeline)?;
         Ok(StartedSession {
             handle: Box::new(CpalSessionHandle(Some(session))),
@@ -145,6 +165,7 @@ pub struct AppController {
     monitor_device_id: Option<String>,
     monitor_warning: Option<String>,
     model_warning: Option<String>,
+    cached_pipeline: Option<DspPipeline>,
     session: Option<Box<dyn AudioSessionHandle>>,
     last_error: Option<String>,
     save_dirty: bool,
@@ -177,6 +198,7 @@ impl AppController {
             monitor_device_id: None,
             monitor_warning: None,
             model_warning: None,
+            cached_pipeline: None,
             session: None,
             last_error: None,
             save_dirty: false,
@@ -231,8 +253,13 @@ impl AppController {
                 self.selected_output_id = next_output;
                 if self.selected_output_id.is_none() {
                     self.stop_session();
+                    let was_enabled = self.monitor_enabled;
                     self.monitor_enabled = false;
                     self.monitor_device_id = None;
+                    if was_enabled {
+                        self.monitor_warning =
+                            Some("Monitor disabled: virtual output disconnected.".to_owned());
+                    }
                 }
                 need_restart = true;
             }
@@ -564,6 +591,15 @@ impl AppController {
     }
 
     fn poll_session_state(&mut self) {
+        let monitor_disconnected = self
+            .session
+            .as_mut()
+            .is_some_and(|s| s.take_monitor_disconnected());
+        if monitor_disconnected && self.monitor_enabled {
+            self.monitor_enabled = false;
+            self.monitor_warning = Some("Monitor disabled: device disconnected".to_owned());
+        }
+
         let Some(state) = self.session.as_ref().map(|s| s.state()) else {
             return;
         };
@@ -571,6 +607,8 @@ impl AppController {
             SessionState::Running => {}
             SessionState::Stopped => {
                 self.stop_session();
+                self.monitor_enabled = false;
+                self.last_error = Some("Audio session stopped unexpectedly.".to_owned());
             }
             SessionState::Error(msg) => {
                 self.stop_session();
@@ -607,10 +645,14 @@ impl AppController {
             meters: Arc::clone(&self.meters),
         };
 
-        match self.backend.start_session(config) {
+        let cached_pipeline = self.cached_pipeline.take();
+        let reused_pipeline = cached_pipeline.is_some();
+        match self.backend.start_session(config, cached_pipeline) {
             Ok(started) => {
                 self.session = Some(started.handle);
-                self.model_warning = started.warning;
+                if started.warning.is_some() || !reused_pipeline {
+                    self.model_warning = started.warning;
+                }
             }
             Err(err) => {
                 self.monitor_enabled = false;
@@ -621,7 +663,9 @@ impl AppController {
 
     fn stop_session(&mut self) {
         if let Some(session) = self.session.take() {
-            session.stop();
+            if let Some(pipeline) = session.stop() {
+                self.cached_pipeline = Some(pipeline);
+            }
         }
     }
 }
@@ -651,6 +695,7 @@ mod tests {
 
     struct FakeSession {
         state: Arc<Mutex<SessionState>>,
+        monitor_disconnected: Arc<Mutex<bool>>,
         monitor: Arc<Mutex<Option<String>>>,
         stopped: Arc<Mutex<bool>>,
     }
@@ -660,13 +705,24 @@ mod tests {
             self.state.lock().unwrap().clone()
         }
 
+        fn take_monitor_disconnected(&mut self) -> bool {
+            let mut flag = self.monitor_disconnected.lock().unwrap();
+            let was = *flag;
+            *flag = false;
+            was
+        }
+
         fn set_monitor_device(&mut self, device_id: Option<String>) -> Result<(), SessionError> {
             *self.monitor.lock().unwrap() = device_id;
             Ok(())
         }
 
-        fn stop(self: Box<Self>) {
+        fn stop(self: Box<Self>) -> Option<DspPipeline> {
             *self.stopped.lock().unwrap() = true;
+            Some(DspPipeline::new(
+                INTERNAL_SAMPLE_RATE as f32,
+                Box::new(PassThroughDenoiser::new()),
+            ))
         }
     }
 
@@ -674,7 +730,9 @@ mod tests {
         inputs: Arc<Mutex<Vec<AudioDeviceInfo>>>,
         outputs: Arc<Mutex<Vec<AudioDeviceInfo>>>,
         starts: Arc<Mutex<u32>>,
+        reused_pipelines: Arc<Mutex<u32>>,
         last_session_state: Arc<Mutex<SessionState>>,
+        last_monitor_disconnected: Arc<Mutex<bool>>,
         last_monitor: Arc<Mutex<Option<String>>>,
         last_stopped: Arc<Mutex<bool>>,
         start_warning: Arc<Mutex<Option<String>>>,
@@ -686,7 +744,9 @@ mod tests {
                 inputs: Arc::new(Mutex::new(inputs)),
                 outputs: Arc::new(Mutex::new(outputs)),
                 starts: Arc::new(Mutex::new(0)),
+                reused_pipelines: Arc::new(Mutex::new(0)),
                 last_session_state: Arc::new(Mutex::new(SessionState::Running)),
+                last_monitor_disconnected: Arc::new(Mutex::new(false)),
                 last_monitor: Arc::new(Mutex::new(None)),
                 last_stopped: Arc::new(Mutex::new(false)),
                 start_warning: Arc::new(Mutex::new(None)),
@@ -703,14 +763,23 @@ mod tests {
             self.outputs.lock().unwrap().clone()
         }
 
-        fn start_session(&self, config: SessionConfig) -> Result<StartedSession, SessionError> {
+        fn start_session(
+            &self,
+            config: SessionConfig,
+            cached_pipeline: Option<DspPipeline>,
+        ) -> Result<StartedSession, SessionError> {
             *self.starts.lock().unwrap() += 1;
+            if cached_pipeline.is_some() {
+                *self.reused_pipelines.lock().unwrap() += 1;
+            }
             *self.last_monitor.lock().unwrap() = config.monitor_device_id.clone();
             *self.last_session_state.lock().unwrap() = SessionState::Running;
+            *self.last_monitor_disconnected.lock().unwrap() = false;
             *self.last_stopped.lock().unwrap() = false;
             Ok(StartedSession {
                 handle: Box::new(FakeSession {
                     state: Arc::clone(&self.last_session_state),
+                    monitor_disconnected: Arc::clone(&self.last_monitor_disconnected),
                     monitor: Arc::clone(&self.last_monitor),
                     stopped: Arc::clone(&self.last_stopped),
                 }),
@@ -915,5 +984,95 @@ mod tests {
         assert_eq!(saved.cleanup_pct, 42.0);
         assert_eq!(saved.voice_boost_pct, 88.0);
         assert_eq!(saved.mode, DenoiseMode::Quality);
+    }
+
+    #[test]
+    fn controller_monitor_disconnect_keeps_main_session_active() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("profiles.json");
+        let backend = FakeBackend::new(
+            vec![dev("in-1", "Mic", true)],
+            vec![
+                dev("out-vmic", VIRTUAL_MIC_NAME, false),
+                dev("out-phones", "Headphones", true),
+            ],
+        );
+        let mon_disconnected = Arc::clone(&backend.last_monitor_disconnected);
+        let mut ctrl = AppController::with_backend(path, Box::new(backend));
+
+        ctrl.set_monitor(true, Some("out-phones".to_owned()))
+            .expect("enable monitor");
+        assert!(ctrl.monitor_enabled());
+        assert_eq!(ctrl.status(), AppStatus::Active);
+
+        *mon_disconnected.lock().unwrap() = true;
+        ctrl.tick();
+
+        assert_eq!(ctrl.status(), AppStatus::Active);
+        assert!(!ctrl.monitor_enabled());
+        assert_eq!(ctrl.monitor_device_id(), Some("out-phones"));
+        assert_eq!(
+            ctrl.monitor_warning(),
+            Some("Monitor disabled: device disconnected")
+        );
+    }
+
+    #[test]
+    fn controller_reuses_pipeline_and_reports_unexpected_stop() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("profiles.json");
+        let backend = FakeBackend::new(
+            vec![dev("in-1", "Mic 1", true), dev("in-2", "Mic 2", false)],
+            vec![
+                dev("out-vmic", VIRTUAL_MIC_NAME, false),
+                dev("out-phones", "Headphones", true),
+            ],
+        );
+        let reused = Arc::clone(&backend.reused_pipelines);
+        let session_state = Arc::clone(&backend.last_session_state);
+        *backend.start_warning.lock().unwrap() = Some("model warning".to_owned());
+        let mut ctrl = AppController::with_backend(path, Box::new(backend));
+
+        assert_eq!(*reused.lock().unwrap(), 0);
+        // Clearing start_warning simulates CpalBackend returning None on reuse.
+        ctrl.select_input("in-2".to_owned());
+        assert_eq!(*reused.lock().unwrap(), 1);
+        assert_eq!(ctrl.model_warning(), Some("model warning"));
+
+        // Unexpected SessionState::Stopped yields AppStatus::Error, not DriverMissing.
+        *session_state.lock().unwrap() = SessionState::Stopped;
+        ctrl.tick();
+        assert_eq!(
+            ctrl.status(),
+            AppStatus::Error("Audio session stopped unexpectedly.".to_owned())
+        );
+        assert!(!ctrl.monitor_enabled());
+    }
+
+    #[test]
+    fn controller_emits_monitor_warning_when_virtual_output_disappears() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("profiles.json");
+        let backend = FakeBackend::new(
+            vec![dev("in-1", "Mic", true)],
+            vec![
+                dev("out-vmic", VIRTUAL_MIC_NAME, false),
+                dev("out-phones", "Headphones", true),
+            ],
+        );
+        let outputs = Arc::clone(&backend.outputs);
+        let mut ctrl = AppController::with_backend(path, Box::new(backend));
+
+        ctrl.set_monitor(true, Some("out-phones".to_owned()))
+            .expect("enable monitor");
+        outputs.lock().unwrap().retain(|d| d.id != "out-vmic");
+        ctrl.refresh_devices();
+
+        assert_eq!(ctrl.status(), AppStatus::DriverMissing);
+        assert!(!ctrl.monitor_enabled());
+        assert_eq!(
+            ctrl.monitor_warning(),
+            Some("Monitor disabled: virtual output disconnected.")
+        );
     }
 }

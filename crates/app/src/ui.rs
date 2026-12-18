@@ -371,13 +371,29 @@ fn render_dsp_controls(
     }
 }
 
+fn pick_default_monitor_id(
+    current_mon_id: Option<&str>,
+    candidates: &[(String, String, bool)],
+) -> Option<String> {
+    current_mon_id
+        .filter(|id| candidates.iter().any(|(cand_id, _, _)| cand_id == id))
+        .map(str::to_owned)
+        .or_else(|| {
+            candidates
+                .iter()
+                .find(|(_, _, is_default)| *is_default)
+                .or_else(|| candidates.first())
+                .map(|(id, _, _)| id.clone())
+        })
+}
+
 fn render_monitor_controls(ui: &mut egui::Ui, controller: &mut AppController) {
     let selected_output_id = controller.selected_output_id().map(str::to_owned);
-    let monitor_candidates: Vec<(String, String)> = controller
+    let monitor_candidates: Vec<(String, String, bool)> = controller
         .outputs()
         .iter()
         .filter(|d| selected_output_id.as_deref() != Some(d.id.as_str()))
-        .map(|d| (d.id.clone(), d.name.clone()))
+        .map(|d| (d.id.clone(), d.name.clone(), d.is_default))
         .collect();
 
     let mut monitor_on = controller.monitor_enabled();
@@ -388,11 +404,8 @@ fn render_monitor_controls(ui: &mut egui::Ui, controller: &mut AppController) {
         .changed()
     {
         if monitor_on {
-            // Reuse prior selection if still valid, otherwise pick first non-virtual-mic output.
-            let target = current_mon_id
-                .clone()
-                .filter(|id| monitor_candidates.iter().any(|(cand_id, _)| cand_id == id))
-                .or_else(|| monitor_candidates.first().map(|(id, _)| id.clone()));
+            // Reuse prior selection if still valid, otherwise prefer OS default output.
+            let target = pick_default_monitor_id(current_mon_id.as_deref(), &monitor_candidates);
             let _ = controller.set_monitor(true, target);
         } else {
             // Preserve the user's playback dropdown selection when toggling OFF.
@@ -410,8 +423,12 @@ fn render_monitor_controls(ui: &mut egui::Ui, controller: &mut AppController) {
         let selected_mon_id = controller.monitor_device_id().map(str::to_owned);
         let selected_mon_name = selected_mon_id
             .as_deref()
-            .and_then(|id| monitor_candidates.iter().find(|(cand_id, _)| cand_id == id))
-            .map(|(_, name)| name.as_str())
+            .and_then(|id| {
+                monitor_candidates
+                    .iter()
+                    .find(|(cand_id, _, _)| cand_id == id)
+            })
+            .map(|(_, name, _)| name.as_str())
             .unwrap_or("Select playback device");
 
         let mut next_mon: Option<String> = None;
@@ -424,7 +441,7 @@ fn render_monitor_controls(ui: &mut egui::Ui, controller: &mut AppController) {
                     if monitor_candidates.is_empty() {
                         ui.label(RichText::new("No other output devices").weak());
                     } else {
-                        for (id, name) in &monitor_candidates {
+                        for (id, name, _) in &monitor_candidates {
                             let is_selected = selected_mon_id.as_deref() == Some(id.as_str());
                             if ui.selectable_label(is_selected, name).clicked() && !is_selected {
                                 next_mon = Some(id.clone());
@@ -485,5 +502,37 @@ mod tests {
         assert_eq!(bypass_col, COLOR_AMBER);
         assert_eq!(missing_col, COLOR_RED);
         assert_eq!(err_col, COLOR_RED);
+    }
+
+    #[test]
+    fn pick_default_monitor_id_prefers_prior_then_os_default_then_first() {
+        let candidates = vec![
+            ("out-a".to_owned(), "Speaker A".to_owned(), false),
+            ("out-b".to_owned(), "Headphones".to_owned(), true),
+            ("out-c".to_owned(), "Display".to_owned(), false),
+        ];
+
+        assert_eq!(
+            pick_default_monitor_id(Some("out-c"), &candidates).as_deref(),
+            Some("out-c")
+        );
+        assert_eq!(
+            pick_default_monitor_id(Some("gone"), &candidates).as_deref(),
+            Some("out-b")
+        );
+        assert_eq!(
+            pick_default_monitor_id(None, &candidates).as_deref(),
+            Some("out-b")
+        );
+
+        let no_default = vec![
+            ("out-x".to_owned(), "Speaker X".to_owned(), false),
+            ("out-y".to_owned(), "Speaker Y".to_owned(), false),
+        ];
+        assert_eq!(
+            pick_default_monitor_id(None, &no_default).as_deref(),
+            Some("out-x")
+        );
+        assert_eq!(pick_default_monitor_id(None, &[]), None);
     }
 }

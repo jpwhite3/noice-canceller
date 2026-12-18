@@ -70,6 +70,8 @@ pub enum SessionError {
     StreamStart(String),
     /// Invalid stream configuration (e.g., zero sample rate or zero channels).
     InvalidConfig(String),
+    /// Failed to deliver a monitor attach/detach command to the DSP worker thread.
+    MonitorCommandFailed(String),
 }
 
 impl fmt::Display for SessionError {
@@ -86,6 +88,9 @@ impl fmt::Display for SessionError {
             Self::StreamBuild(msg) => write!(f, "failed to build audio stream: {msg}"),
             Self::StreamStart(msg) => write!(f, "failed to start audio stream: {msg}"),
             Self::InvalidConfig(msg) => write!(f, "invalid audio configuration: {msg}"),
+            Self::MonitorCommandFailed(msg) => {
+                write!(f, "failed to update monitor stream: {msg}")
+            }
         }
     }
 }
@@ -153,6 +158,7 @@ struct MonitorOutput {
     prod: SpscProducer,
     resampler: StreamingResampler,
     scratch: Vec<f32>,
+    disconnected: Arc<AtomicBool>,
 }
 
 struct WorkerArgs {
@@ -177,8 +183,9 @@ pub struct AudioSession {
     input_stream: Option<Stream>,
     output_stream: Option<Stream>,
     monitor_stream: Option<Stream>,
+    monitor_disconnected: Option<Arc<AtomicBool>>,
     monitor_cmd_prod: HeapProd<Option<MonitorOutput>>,
-    worker: Option<JoinHandle<()>>,
+    worker: Option<JoinHandle<DspPipeline>>,
     flags: Arc<SessionFlags>,
 }
 
@@ -237,13 +244,14 @@ impl AudioSession {
         )?;
 
         // Monitor defaults OFF when monitor_device_id is None.
-        let (monitor_stream, initial_monitor_out) = match config.monitor_device_id.as_deref() {
-            Some(mon_id) => {
-                let (stream, mon_out) = open_monitor(&host, mon_id, Arc::clone(&flags))?;
-                (Some(stream), Some(mon_out))
-            }
-            None => (None, None),
-        };
+        let (monitor_stream, initial_monitor_out, monitor_disconnected) =
+            match config.monitor_device_id.as_deref() {
+                Some(mon_id) => {
+                    let (stream, mon_out, disconnected) = open_monitor(&host, mon_id)?;
+                    (Some(stream), Some(mon_out), Some(disconnected))
+                }
+                None => (None, None, None),
+            };
 
         input_stream
             .play()
@@ -286,6 +294,7 @@ impl AudioSession {
             input_stream: Some(input_stream),
             output_stream: Some(output_stream),
             monitor_stream,
+            monitor_disconnected,
             monitor_cmd_prod,
             worker: Some(worker),
             flags,
@@ -302,6 +311,22 @@ impl AudioSession {
         self.monitor_stream.is_some()
     }
 
+    /// Consumes a pending monitor-stream disconnect notification, dropping the dead
+    /// monitor stream while leaving the main capture/output session running.
+    pub fn take_monitor_disconnected(&mut self) -> bool {
+        let disconnected = self
+            .monitor_disconnected
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire));
+        if disconnected {
+            self.monitor_stream.take();
+            self.monitor_disconnected = None;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Enables, changes, or disables the optional headphone monitor output stream.
     ///
     /// Rejects `Some(id)` when `id` matches the active output device to prevent feedback loops.
@@ -310,66 +335,85 @@ impl AudioSession {
 
         match device_id {
             None => {
-                // Drop old monitor stream first, then signal DSP worker to detach producer.
+                if let Err(err) = self.send_monitor_command(None) {
+                    if self.flags.stop_flag.load(Ordering::Acquire)
+                        || self.flags.error_flag.load(Ordering::Acquire)
+                    {
+                        self.monitor_stream.take();
+                        self.monitor_disconnected = None;
+                    }
+                    return Err(err);
+                }
                 self.monitor_stream.take();
-                self.send_monitor_command(None);
+                self.monitor_disconnected = None;
                 Ok(())
             }
             Some(mon_id) => {
                 let host = cpal::default_host();
-                let (new_stream, new_out) = open_monitor(&host, &mon_id, Arc::clone(&self.flags))?;
+                let (new_stream, new_out, new_disconnected) = open_monitor(&host, &mon_id)?;
                 new_stream
                     .play()
                     .map_err(|e| SessionError::StreamStart(e.to_string()))?;
 
+                if let Err(err) = self.send_monitor_command(Some(new_out)) {
+                    drop(new_stream);
+                    return Err(err);
+                }
+
                 self.monitor_stream = Some(new_stream);
-                self.send_monitor_command(Some(new_out));
+                self.monitor_disconnected = Some(new_disconnected);
                 Ok(())
             }
         }
     }
 
-    /// Signals the DSP worker to stop, drops all `cpal` streams, and joins the worker thread.
-    pub fn stop(mut self) {
-        self.shutdown();
+    /// Signals the DSP worker to stop, drops all `cpal` streams, joins the worker thread,
+    /// and returns the [`DspPipeline`] for reuse across device switches.
+    pub fn stop(mut self) -> Option<DspPipeline> {
+        self.shutdown()
     }
 
-    fn send_monitor_command(&mut self, mut cmd: Option<MonitorOutput>) {
+    fn send_monitor_command(&mut self, mut cmd: Option<MonitorOutput>) -> Result<(), SessionError> {
         // Control-plane path only; wait briefly if the small command ring is momentarily full.
         for _ in 0..50 {
             match self.monitor_cmd_prod.try_push(cmd) {
-                Ok(()) => return,
+                Ok(()) => return Ok(()),
                 Err(returned) => {
                     if self.flags.stop_flag.load(Ordering::Acquire)
                         || self.flags.error_flag.load(Ordering::Acquire)
                     {
-                        return;
+                        return Err(SessionError::MonitorCommandFailed(
+                            "audio session is stopping".to_owned(),
+                        ));
                     }
                     cmd = returned;
                     thread::sleep(Duration::from_millis(1));
                 }
             }
         }
+        Err(SessionError::MonitorCommandFailed(
+            "monitor command queue full".to_owned(),
+        ))
     }
 
-    fn shutdown(&mut self) {
+    fn shutdown(&mut self) -> Option<DspPipeline> {
         self.flags.stop_flag.store(true, Ordering::Release);
         // Drop streams before joining worker so callbacks cease promptly.
         self.monitor_stream.take();
+        self.monitor_disconnected = None;
         self.output_stream.take();
         self.input_stream.take();
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+        let pipeline = self.worker.take().and_then(|worker| worker.join().ok());
         if !self.flags.error_flag.load(Ordering::Acquire) {
             self.flags.state_tag.store(STATE_STOPPED, Ordering::Release);
         }
+        pipeline
     }
 }
 
 impl Drop for AudioSession {
     fn drop(&mut self) {
-        self.shutdown();
+        let _ = self.shutdown();
     }
 }
 
@@ -402,8 +446,7 @@ fn validate_supported_config(config: &SupportedStreamConfig) -> Result<(), Sessi
 fn open_monitor(
     host: &cpal::Host,
     monitor_id: &str,
-    flags: Arc<SessionFlags>,
-) -> Result<(Stream, MonitorOutput), SessionError> {
+) -> Result<(Stream, MonitorOutput, Arc<AtomicBool>), SessionError> {
     let device = find_device_by_id(host, monitor_id)
         .ok_or_else(|| SessionError::DeviceNotFound(monitor_id.to_owned()))?;
     let supported = device
@@ -419,13 +462,22 @@ fn open_monitor(
     let (mut prod, cons, _) = SpscBridge::new(capacity);
     prefill_silence(&mut prod, target_fill);
 
-    let stream = build_output_stream(&device, &supported, cons, target_fill, max_fill, flags)?;
+    let disconnected = Arc::new(AtomicBool::new(false));
+    let stream = build_output_stream_with_err(
+        &device,
+        &supported,
+        cons,
+        target_fill,
+        max_fill,
+        make_monitor_error_callback(Arc::clone(&disconnected)),
+    )?;
     let monitor_out = MonitorOutput {
         prod,
         resampler,
         scratch: Vec::with_capacity(WORKER_SCRATCH_CAPACITY),
+        disconnected: Arc::clone(&disconnected),
     };
-    Ok((stream, monitor_out))
+    Ok((stream, monitor_out, disconnected))
 }
 
 fn frames_10ms(sample_rate: u32) -> usize {
@@ -466,6 +518,20 @@ fn make_error_callback(flags: Arc<SessionFlags>) -> impl FnMut(cpal::Error) + Se
                     Ordering::Relaxed,
                 );
                 flags.error_flag.store(true, Ordering::Release);
+            }
+        }
+    }
+}
+
+fn make_monitor_error_callback(
+    disconnected: Arc<AtomicBool>,
+) -> impl FnMut(cpal::Error) + Send + 'static {
+    move |err| {
+        // Real-time-safe: isolate monitor failures from the primary capture/virtual-mic session.
+        match err.kind() {
+            ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied => {}
+            _ => {
+                disconnected.store(true, Ordering::Release);
             }
         }
     }
@@ -551,10 +617,27 @@ fn build_output_stream(
     max_fill: usize,
     flags: Arc<SessionFlags>,
 ) -> Result<Stream, SessionError> {
+    build_output_stream_with_err(
+        device,
+        supported,
+        cons,
+        target_fill,
+        max_fill,
+        make_error_callback(flags),
+    )
+}
+
+fn build_output_stream_with_err(
+    device: &cpal::Device,
+    supported: &SupportedStreamConfig,
+    cons: SpscConsumer,
+    target_fill: usize,
+    max_fill: usize,
+    err_fn: impl FnMut(cpal::Error) + Send + 'static,
+) -> Result<Stream, SessionError> {
     let channels = supported.channels() as usize;
     let stream_config: StreamConfig = supported.config();
     let format = supported.sample_format();
-    let err_fn = make_error_callback(flags);
 
     let result = match format {
         SampleFormat::F32 => build_typed_output::<f32>(
@@ -631,7 +714,22 @@ where
     )
 }
 
-fn run_dsp_worker(mut args: WorkerArgs) {
+fn drain_monitor_commands(
+    cons: &mut HeapCons<Option<MonitorOutput>>,
+    monitor_out: &mut Option<MonitorOutput>,
+) {
+    while let Some(new_monitor) = cons.try_pop() {
+        *monitor_out = new_monitor;
+    }
+    if monitor_out
+        .as_ref()
+        .is_some_and(|mon| mon.disconnected.load(Ordering::Acquire))
+    {
+        *monitor_out = None;
+    }
+}
+
+fn run_dsp_worker(mut args: WorkerArgs) -> DspPipeline {
     let mut in_raw_buf = vec![0.0_f32; args.in_chunk_size];
     let mut in_48k_buf = Vec::<f32>::with_capacity(WORKER_SCRATCH_CAPACITY);
     let mut frame_accum = Vec::<f32>::with_capacity(WORKER_SCRATCH_CAPACITY);
@@ -646,9 +744,7 @@ fn run_dsp_worker(mut args: WorkerArgs) {
             break;
         }
 
-        while let Some(new_monitor) = args.monitor_cmd_cons.try_pop() {
-            args.monitor_out = new_monitor;
-        }
+        drain_monitor_commands(&mut args.monitor_cmd_cons, &mut args.monitor_out);
 
         if args.in_cons.occupied_len() < args.in_chunk_size {
             thread::sleep(WORKER_IDLE_SLEEP);
@@ -662,6 +758,9 @@ fn run_dsp_worker(mut args: WorkerArgs) {
             {
                 break;
             }
+
+            // Drain monitor updates inside heavy processing bursts to avoid starving commands.
+            drain_monitor_commands(&mut args.monitor_cmd_cons, &mut args.monitor_out);
 
             let read = args.in_cons.pop_with_drift(
                 &mut in_raw_buf[..args.in_chunk_size],
@@ -706,12 +805,23 @@ fn run_dsp_worker(mut args: WorkerArgs) {
                 }
                 args.out_prod.push_lossy(&out_dev_buf);
 
+                let mut drop_monitor = false;
                 if let Some(ref mut mon) = args.monitor_out {
-                    if let Err(err) = mon.resampler.process_into(&out_frame, &mut mon.scratch) {
-                        record_resampler_error(&args.flags, err.to_string());
-                        break;
+                    if mon.disconnected.load(Ordering::Acquire) {
+                        drop_monitor = true;
+                    } else if mon
+                        .resampler
+                        .process_into(&out_frame, &mut mon.scratch)
+                        .is_err()
+                    {
+                        mon.disconnected.store(true, Ordering::Release);
+                        drop_monitor = true;
+                    } else {
+                        mon.prod.push_lossy(&mon.scratch);
                     }
-                    mon.prod.push_lossy(&mon.scratch);
+                }
+                if drop_monitor {
+                    args.monitor_out = None;
                 }
             }
         }
@@ -730,6 +840,8 @@ fn run_dsp_worker(mut args: WorkerArgs) {
     } else {
         args.flags.state_tag.store(STATE_STOPPED, Ordering::Release);
     }
+
+    args.pipeline
 }
 
 fn record_resampler_error(flags: &SessionFlags, msg: String) {
@@ -1054,5 +1166,108 @@ mod tests {
             flags.current_state(),
             SessionState::Error(DISCONNECTED_MESSAGE.to_owned())
         );
+    }
+
+    #[test]
+    fn monitor_error_callback_does_not_fail_primary_session() {
+        let flags = SessionFlags::new_running();
+        let mon_disconnected = Arc::new(AtomicBool::new(false));
+        let mut mon_err_cb = make_monitor_error_callback(Arc::clone(&mon_disconnected));
+
+        // Recoverable errors do not mark monitor disconnected.
+        mon_err_cb(cpal::Error::new(ErrorKind::Xrun));
+        mon_err_cb(cpal::Error::new(ErrorKind::DeviceChanged));
+        mon_err_cb(cpal::Error::new(ErrorKind::RealtimeDenied));
+        assert!(!mon_disconnected.load(Ordering::Acquire));
+        assert_eq!(flags.current_state(), SessionState::Running);
+
+        // Fatal monitor disconnect sets only the monitor flag, never the primary session flags.
+        mon_err_cb(cpal::Error::new(ErrorKind::DeviceNotAvailable));
+        assert!(mon_disconnected.load(Ordering::Acquire));
+        assert_eq!(flags.current_state(), SessionState::Running);
+    }
+
+    #[test]
+    fn drain_monitor_commands_applies_updates_and_drops_disconnected() {
+        let cmd_rb = HeapRb::<Option<MonitorOutput>>::new(MONITOR_CMD_CAPACITY);
+        let (mut cmd_prod, mut cmd_cons) = cmd_rb.split();
+
+        let (prod, _cons, _) = SpscBridge::new(256);
+        let disconnected = Arc::new(AtomicBool::new(false));
+        let mon = MonitorOutput {
+            prod,
+            resampler: StreamingResampler::new(INTERNAL_SAMPLE_RATE, INTERNAL_SAMPLE_RATE)
+                .expect("resampler"),
+            scratch: Vec::new(),
+            disconnected: Arc::clone(&disconnected),
+        };
+        cmd_prod.try_push(Some(mon)).ok().expect("push monitor");
+
+        let mut active: Option<MonitorOutput> = None;
+        drain_monitor_commands(&mut cmd_cons, &mut active);
+        assert!(active.is_some());
+
+        // Setting disconnected drops the monitor output cleanly.
+        disconnected.store(true, Ordering::Release);
+        drain_monitor_commands(&mut cmd_cons, &mut active);
+        assert!(active.is_none());
+    }
+
+    #[test]
+    fn send_monitor_command_errors_when_queue_full_or_stopping() {
+        let cmd_rb = HeapRb::<Option<MonitorOutput>>::new(1);
+        let (cmd_prod, mut cmd_cons) = cmd_rb.split();
+        let flags = SessionFlags::new_running();
+        let worker = thread::spawn(test_pipeline);
+
+        let mut session = AudioSession {
+            output_device_id: "fake-out".to_owned(),
+            input_stream: None,
+            output_stream: None,
+            monitor_stream: None,
+            monitor_disconnected: None,
+            monitor_cmd_prod: cmd_prod,
+            worker: Some(worker),
+            flags: Arc::clone(&flags),
+        };
+
+        // First push succeeds; queue is now full (capacity 1).
+        session
+            .send_monitor_command(None)
+            .expect("first command should fit");
+        // Second push fails instead of silently dropping.
+        let err = session.send_monitor_command(None);
+        assert!(matches!(err, Err(SessionError::MonitorCommandFailed(_))));
+
+        // Mark session as stopping while queue is still full -> Err returned promptly.
+        flags.stop_flag.store(true, Ordering::Release);
+        let err_stopping = session.send_monitor_command(None);
+        assert!(matches!(
+            err_stopping,
+            Err(SessionError::MonitorCommandFailed(_))
+        ));
+        assert!(cmd_cons.try_pop().is_some());
+
+        // stop() recovers the DspPipeline from the worker thread.
+        assert!(session.stop().is_some());
+    }
+
+    #[test]
+    fn session_stop_returns_pipeline_when_started_on_host() {
+        let inputs = enumerate_input_devices();
+        let outputs = enumerate_output_devices();
+        if let (Some(input), Some(output)) = (inputs.first(), outputs.first()) {
+            let config = SessionConfig {
+                input_device_id: input.id.clone(),
+                output_device_id: output.id.clone(),
+                monitor_device_id: None,
+                params: Arc::new(SharedParams::default()),
+                meters: Arc::new(SharedMeters::new()),
+            };
+            let session = AudioSession::start(config, test_pipeline())
+                .expect("session should start on available host devices");
+            let recovered = session.stop();
+            assert!(recovered.is_some());
+        }
     }
 }

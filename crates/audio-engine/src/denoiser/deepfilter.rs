@@ -34,6 +34,10 @@ const QUALITY_MODEL_FILENAME: &str = "DeepFilterNet3_onnx.tar.gz";
 ///   attenuation limit < `0.01 dB`), `log::debug!` (in `set_atten_lim`), and `log::trace!`
 ///   (in `process_raw`). Applications installing a global `log` subscriber must suppress or
 ///   filter out the `deep_filter_rt` target to prevent I/O/locking on the audio callback thread.
+/// - **Reset memory trade-off:** `deep-filter-rt 0.2.0`'s `DfTract` does not expose a lightweight
+///   state reset method, so this wrapper retains an `initial_tract` clone (2× model RAM) to make
+///   `reset()` exact and free of disk reloads or ONNX recompilation. Callers should reuse a
+///   [`DspPipeline`](crate::pipeline::DspPipeline) across device switches rather than rebuilding.
 pub struct DeepFilterDenoiser {
     tract: DfTract,
     initial_tract: DfTract,
@@ -94,8 +98,9 @@ impl DeepFilterDenoiser {
     ///
     /// Searches, in order:
     /// 1. `$NOICE_CANCELLER_MODELS_DIR/<filename>` (if set)
-    /// 2. `./models/<filename>`
-    /// 3. `<workspace>/models/<filename>` (compile-time crate manifest fallback for dev/tests)
+    /// 2. `<exe_dir>/../Resources/<filename>` (standalone macOS `.app` bundle)
+    /// 3. `./models/<filename>`
+    /// 4. `<workspace>/models/<filename>` (compile-time crate manifest fallback for dev/tests)
     pub fn from_default_model(mode: DenoiseMode) -> Result<Self, DenoiserError> {
         let filename = model_filename_for_mode(mode);
         let candidates = candidate_model_paths(filename);
@@ -191,9 +196,14 @@ fn model_filename_for_mode(mode: DenoiseMode) -> &'static str {
 }
 
 fn candidate_model_paths(filename: &str) -> Vec<PathBuf> {
-    let mut paths = Vec::with_capacity(3);
+    let mut paths = Vec::with_capacity(4);
     if let Some(dir) = std::env::var_os("NOICE_CANCELLER_MODELS_DIR") {
         paths.push(PathBuf::from(dir).join(filename));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            paths.push(parent.join("../Resources").join(filename));
+        }
     }
     paths.push(PathBuf::from("models").join(filename));
     paths.push(
@@ -282,6 +292,23 @@ mod tests {
             DenoiseMode::LowLatency,
         );
         assert!(matches!(res, Err(DenoiserError::ModelLoad(_))));
+    }
+
+    #[test]
+    fn candidate_model_paths_includes_app_bundle_resources() {
+        let paths = candidate_model_paths(LL_MODEL_FILENAME);
+        let expected_bundle = std::env::current_exe()
+            .expect("current_exe")
+            .parent()
+            .expect("exe parent")
+            .join("../Resources")
+            .join(LL_MODEL_FILENAME);
+        assert!(
+            paths.contains(&expected_bundle),
+            "expected bundle resource path {} in {paths:?}",
+            expected_bundle.display()
+        );
+        assert!(paths.contains(&PathBuf::from("models").join(LL_MODEL_FILENAME)));
     }
 
     #[test]

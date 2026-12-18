@@ -41,6 +41,17 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 cp "${BIN_PATH}" "${MACOS_DIR}/${APP_NAME}"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
 
+MODELS_SRC_DIR="${REPO_ROOT}/models"
+for model in DeepFilterNet3_ll_onnx.tar.gz DeepFilterNet3_onnx.tar.gz; do
+  model_src="${MODELS_SRC_DIR}/${model}"
+  if [[ -f "${model_src}" ]]; then
+    echo "==> Bundling model ${model}..."
+    cp "${model_src}" "${RESOURCES_DIR}/${model}"
+  else
+    echo "WARNING: Model not found at ${model_src}; standalone bundle will omit ${model} (run scripts/fetch-models.sh)." >&2
+  fi
+done
+
 cat > "${CONTENTS_DIR}/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -71,7 +82,7 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>NoiceCanceller captures audio from your selected microphone to suppress background noise in real time.</string>
+  <string>${APP_NAME} captures audio from your selected microphone to suppress background noise in real time.</string>
 </dict>
 </plist>
 EOF
