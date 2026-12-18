@@ -42,6 +42,14 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 cp "${BIN_PATH}" "${MACOS_DIR}/${APP_NAME}"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
 
+ICON_SRC="${REPO_ROOT}/assets/AppIcon.icns"
+ICON_PLIST_ENTRY=""
+if [[ -f "${ICON_SRC}" ]]; then
+  echo "==> Bundling app icon AppIcon.icns..."
+  cp "${ICON_SRC}" "${RESOURCES_DIR}/AppIcon.icns"
+  ICON_PLIST_ENTRY=$'  <key>CFBundleIconFile</key>\n  <string>AppIcon</string>'
+fi
+
 MODELS_SRC_DIR="${REPO_ROOT}/models"
 for model in DeepFilterNet3_ll_onnx.tar.gz DeepFilterNet3_onnx.tar.gz; do
   model_src="${MODELS_SRC_DIR}/${model}"
@@ -66,6 +74,7 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
   <string>${APP_NAME}</string>
   <key>CFBundleIdentifier</key>
   <string>${APP_BUNDLE_ID}</string>
+${ICON_PLIST_ENTRY}
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>

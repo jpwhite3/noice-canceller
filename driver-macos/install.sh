@@ -26,7 +26,7 @@ case "${ARCH}" in
     ;;
 esac
 
-BUILD_DIR="${SCRIPT_DIR}/build"
+BUILD_DIR="${BUILD_DIR:-${SCRIPT_DIR}/build}"
 DERIVED_DATA="${BUILD_DIR}/DerivedData"
 PRODUCTS_DIR="${BUILD_DIR}/Release"
 BUNDLE_PATH="${PRODUCTS_DIR}/${DRIVER_NAME}.driver"
