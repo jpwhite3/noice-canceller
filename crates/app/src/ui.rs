@@ -118,11 +118,34 @@ fn render_status_banners(ui: &mut egui::Ui, controller: &mut AppController, stat
     }
 }
 
+enum InputChoice {
+    Default,
+    Specific(String),
+}
+
+fn input_combo_label(
+    follow_default: bool,
+    selected_in_id: Option<&str>,
+    inputs: &[(String, String, bool)],
+) -> String {
+    let selected_name = selected_in_id
+        .and_then(|id| inputs.iter().find(|(dev_id, _, _)| dev_id == id))
+        .map(|(_, name, _)| name.as_str());
+    if follow_default {
+        match selected_name {
+            Some(name) => format!("Default ({name})"),
+            None => "Default (No microphone)".to_owned(),
+        }
+    } else {
+        selected_name.unwrap_or("No microphone").to_owned()
+    }
+}
+
 fn render_device_selectors(ui: &mut egui::Ui, controller: &mut AppController, status: &AppStatus) {
-    let inputs: Vec<(String, String)> = controller
+    let inputs: Vec<(String, String, bool)> = controller
         .inputs()
         .iter()
-        .map(|d| (d.id.clone(), d.name.clone()))
+        .map(|d| (d.id.clone(), d.name.clone(), d.is_default))
         .collect();
     let outputs: Vec<(String, String)> = controller
         .outputs()
@@ -130,14 +153,17 @@ fn render_device_selectors(ui: &mut egui::Ui, controller: &mut AppController, st
         .map(|d| (d.id.clone(), d.name.clone()))
         .collect();
 
+    let follow_default = controller.follow_default_input();
     let selected_in_id = controller.selected_input_id().map(str::to_owned);
-    let selected_in_name = selected_in_id
-        .as_deref()
-        .and_then(|id| inputs.iter().find(|(dev_id, _)| dev_id == id))
-        .map(|(_, name)| name.as_str())
-        .unwrap_or("No microphone");
+    let selected_in_label = input_combo_label(follow_default, selected_in_id.as_deref(), &inputs);
+    let default_option_label = inputs
+        .iter()
+        .find(|(_, _, is_default)| *is_default)
+        .or_else(|| inputs.first())
+        .map(|(_, name, _)| format!("System Default ({name})"))
+        .unwrap_or_else(|| "System Default".to_owned());
 
-    let mut next_input: Option<String> = None;
+    let mut next_input: Option<InputChoice> = None;
     let mut next_output: Option<String> = None;
 
     egui::Grid::new("device_selectors_grid")
@@ -147,15 +173,24 @@ fn render_device_selectors(ui: &mut egui::Ui, controller: &mut AppController, st
             ui.label("Input:");
             egui::ComboBox::from_id_salt("input_device_combo")
                 .width(228.0)
-                .selected_text(selected_in_name)
+                .selected_text(selected_in_label)
                 .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(follow_default, &default_option_label)
+                        .clicked()
+                        && !follow_default
+                    {
+                        next_input = Some(InputChoice::Default);
+                    }
                     if inputs.is_empty() {
                         ui.label(RichText::new("No input devices").weak());
                     } else {
-                        for (id, name) in &inputs {
-                            let is_selected = selected_in_id.as_deref() == Some(id.as_str());
+                        ui.separator();
+                        for (id, name, _) in &inputs {
+                            let is_selected =
+                                !follow_default && selected_in_id.as_deref() == Some(id.as_str());
                             if ui.selectable_label(is_selected, name).clicked() && !is_selected {
-                                next_input = Some(id.clone());
+                                next_input = Some(InputChoice::Specific(id.clone()));
                             }
                         }
                     }
@@ -188,8 +223,11 @@ fn render_device_selectors(ui: &mut egui::Ui, controller: &mut AppController, st
             ui.end_row();
         });
 
-    if let Some(id) = next_input {
-        controller.select_input(id);
+    if let Some(choice) = next_input {
+        match choice {
+            InputChoice::Default => controller.select_default_input(),
+            InputChoice::Specific(id) => controller.select_input(id),
+        }
     }
     if let Some(id) = next_output {
         controller.select_output(id);
@@ -534,5 +572,27 @@ mod tests {
             Some("out-x")
         );
         assert_eq!(pick_default_monitor_id(None, &[]), None);
+    }
+
+    #[test]
+    fn input_combo_label_reflects_default_follow_mode() {
+        let inputs = vec![
+            ("in-1".to_owned(), "MacBook Mic".to_owned(), true),
+            ("in-2".to_owned(), "Studio Mic".to_owned(), false),
+        ];
+
+        assert_eq!(
+            input_combo_label(true, Some("in-1"), &inputs),
+            "Default (MacBook Mic)"
+        );
+        assert_eq!(
+            input_combo_label(true, None, &[]),
+            "Default (No microphone)"
+        );
+        assert_eq!(
+            input_combo_label(false, Some("in-2"), &inputs),
+            "Studio Mic"
+        );
+        assert_eq!(input_combo_label(false, None, &inputs), "No microphone");
     }
 }

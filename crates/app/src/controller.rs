@@ -20,6 +20,9 @@ use crate::profiles::{MicProfile, ProfileStore};
 /// Debounce window before flushing slider/toggle changes to disk.
 pub const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 
+/// Interval between background checks for OS default input device changes.
+pub const DEFAULT_INPUT_POLL_INTERVAL: Duration = Duration::from_secs(2);
+
 /// High-level application status displayed by the tray icon and control panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AppStatus {
@@ -156,8 +159,10 @@ pub struct AppController {
     backend: Box<dyn AudioBackend>,
     inputs: Vec<AudioDeviceInfo>,
     outputs: Vec<AudioDeviceInfo>,
+    follow_default_input: bool,
     selected_input_id: Option<String>,
     selected_output_id: Option<String>,
+    last_default_poll: Instant,
     params: Arc<SharedParams>,
     meters: Arc<SharedMeters>,
     last_meters: MeterSnapshot,
@@ -188,8 +193,11 @@ impl AppController {
             backend,
             inputs: Vec::new(),
             outputs: Vec::new(),
+            // Always follow the OS default input until the user picks a specific device.
+            follow_default_input: true,
             selected_input_id: None,
             selected_output_id: None,
+            last_default_poll: Instant::now(),
             params: Arc::new(SharedParams::default()),
             meters: Arc::new(SharedMeters::new()),
             last_meters: MeterSnapshot::default(),
@@ -221,14 +229,24 @@ impl AppController {
             .selected_input_id
             .as_deref()
             .is_some_and(|id| self.inputs.iter().any(|d| d.id == id));
-        if !input_still_present {
-            let next_input = self
-                .inputs
-                .iter()
-                .find(|d| d.is_default)
-                .or_else(|| self.inputs.first())
-                .map(|d| (d.id.clone(), d.name.clone()));
-
+        if self.follow_default_input {
+            let next_input = Self::resolve_default_input(&self.inputs);
+            let next_id = next_input.as_ref().map(|(id, _)| id.as_str());
+            if next_id != self.selected_input_id.as_deref() {
+                match next_input {
+                    Some((id, name)) => {
+                        self.selected_input_id = Some(id.clone());
+                        self.apply_profile_for_input(&id, &name);
+                    }
+                    None => {
+                        self.selected_input_id = None;
+                        self.stop_session();
+                    }
+                }
+                need_restart = true;
+            }
+        } else if !input_still_present {
+            let next_input = Self::resolve_default_input(&self.inputs);
             match next_input {
                 Some((id, name)) => {
                     self.selected_input_id = Some(id.clone());
@@ -301,12 +319,33 @@ impl AppController {
         }
     }
 
-    /// Selects an input microphone, restores its saved profile, and restarts the
-    /// active session if both input and output are configured.
-    pub fn select_input(&mut self, device_id: String) {
-        if self.selected_input_id.as_deref() == Some(device_id.as_str()) {
+    /// Switches input selection back to following the OS default input device.
+    pub fn select_default_input(&mut self) {
+        self.follow_default_input = true;
+        let next_input = Self::resolve_default_input(&self.inputs);
+        let next_id = next_input.as_ref().map(|(id, _)| id.as_str());
+        if next_id == self.selected_input_id.as_deref() {
             return;
         }
+
+        match next_input {
+            Some((id, name)) => {
+                self.selected_input_id = Some(id.clone());
+                self.apply_profile_for_input(&id, &name);
+                if self.selected_output_id.is_some() {
+                    self.start_or_restart_session();
+                }
+            }
+            None => {
+                self.selected_input_id = None;
+                self.stop_session();
+            }
+        }
+    }
+
+    /// Pins a specific input microphone (disabling default-input tracking),
+    /// restores its saved profile, and restarts the active session if configured.
+    pub fn select_input(&mut self, device_id: String) {
         let Some(display_name) = self
             .inputs
             .iter()
@@ -315,6 +354,11 @@ impl AppController {
         else {
             return;
         };
+
+        self.follow_default_input = false;
+        if self.selected_input_id.as_deref() == Some(device_id.as_str()) {
+            return;
+        }
 
         self.selected_input_id = Some(device_id.clone());
         self.apply_profile_for_input(&device_id, &display_name);
@@ -447,12 +491,14 @@ impl AppController {
         Ok(())
     }
 
-    /// Polls session health, refreshes the cached meter snapshot, and flushes
-    /// debounced profile saves.
+    /// Polls session health, follows OS default input changes when enabled,
+    /// refreshes the cached meter snapshot, and flushes debounced profile saves.
     pub fn tick(&mut self) {
+        let now = Instant::now();
+        self.poll_default_input_if_due(now);
         self.poll_session_state();
         self.last_meters = self.meters.snapshot();
-        self.flush_if_due(Instant::now());
+        self.flush_if_due(now);
     }
 
     /// Immediately persists pending profile changes to disk if dirty.
@@ -501,6 +547,10 @@ impl AppController {
 
     pub fn outputs(&self) -> &[AudioDeviceInfo] {
         &self.outputs
+    }
+
+    pub fn follow_default_input(&self) -> bool {
+        self.follow_default_input
     }
 
     pub fn selected_input_id(&self) -> Option<&str> {
@@ -559,6 +609,46 @@ impl AppController {
 
     pub fn profile_path(&self) -> &Path {
         &self.profile_path
+    }
+
+    fn resolve_default_input(inputs: &[AudioDeviceInfo]) -> Option<(String, String)> {
+        inputs
+            .iter()
+            .find(|d| d.is_default)
+            .or_else(|| inputs.first())
+            .map(|d| (d.id.clone(), d.name.clone()))
+    }
+
+    fn poll_default_input_if_due(&mut self, now: Instant) {
+        if !self.follow_default_input {
+            return;
+        }
+        if now.saturating_duration_since(self.last_default_poll) < DEFAULT_INPUT_POLL_INTERVAL {
+            return;
+        }
+        self.last_default_poll = now;
+
+        let next_inputs = self.backend.enumerate_inputs();
+        let next_input = Self::resolve_default_input(&next_inputs);
+        let next_id = next_input.as_ref().map(|(id, _)| id.as_str());
+        let changed = next_id != self.selected_input_id.as_deref();
+        self.inputs = next_inputs;
+
+        if changed {
+            match next_input {
+                Some((id, name)) => {
+                    self.selected_input_id = Some(id.clone());
+                    self.apply_profile_for_input(&id, &name);
+                    if self.selected_output_id.is_some() {
+                        self.start_or_restart_session();
+                    }
+                }
+                None => {
+                    self.selected_input_id = None;
+                    self.stop_session();
+                }
+            }
+        }
     }
 
     fn apply_profile_for_input(&mut self, device_id: &str, display_name: &str) {
@@ -1074,5 +1164,91 @@ mod tests {
             ctrl.monitor_warning(),
             Some("Monitor disabled: virtual output disconnected.")
         );
+    }
+
+    #[test]
+    fn controller_follows_default_input_until_specific_device_selected() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("profiles.json");
+
+        let mut store = ProfileStore::default();
+        store.upsert(
+            "in-mac",
+            MicProfile {
+                display_name: "MacBook Mic".to_owned(),
+                cleanup_pct: 70.0,
+                hum_cut: false,
+                hum_freq: HumFrequency::Hz60,
+                voice_boost_pct: 60.0,
+                mode: DenoiseMode::LowLatency,
+            },
+        );
+        store.upsert(
+            "in-studio",
+            MicProfile {
+                display_name: "Studio Mic".to_owned(),
+                cleanup_pct: 85.0,
+                hum_cut: true,
+                hum_freq: HumFrequency::Hz60,
+                voice_boost_pct: 15.0,
+                mode: DenoiseMode::Quality,
+            },
+        );
+        store.save(&path).expect("seed save");
+
+        let backend = FakeBackend::new(
+            vec![
+                dev("in-mac", "MacBook Mic", true),
+                dev("in-studio", "Studio Mic", false),
+            ],
+            vec![dev("out-vmic", VIRTUAL_MIC_NAME, false)],
+        );
+        let inputs = Arc::clone(&backend.inputs);
+        let starts = Arc::clone(&backend.starts);
+        let mut ctrl = AppController::with_backend(path, Box::new(backend));
+
+        assert!(ctrl.follow_default_input());
+        assert_eq!(ctrl.selected_input_id(), Some("in-mac"));
+        assert_eq!(ctrl.current_params().voice_boost_pct, 60.0);
+        let initial_starts = *starts.lock().unwrap();
+
+        // OS default changes to Studio Mic -> controller follows automatically on poll.
+        *inputs.lock().unwrap() = vec![
+            dev("in-mac", "MacBook Mic", false),
+            dev("in-studio", "Studio Mic", true),
+        ];
+        ctrl.poll_default_input_if_due(Instant::now() + DEFAULT_INPUT_POLL_INTERVAL);
+        assert!(ctrl.follow_default_input());
+        assert_eq!(ctrl.selected_input_id(), Some("in-studio"));
+        assert_eq!(ctrl.current_params().voice_boost_pct, 15.0);
+        assert_eq!(ctrl.current_params().mode, DenoiseMode::Quality);
+        assert_eq!(*starts.lock().unwrap(), initial_starts + 1);
+
+        // User pins MacBook Mic explicitly -> OS default change no longer overrides it.
+        ctrl.select_input("in-mac".to_owned());
+        assert!(!ctrl.follow_default_input());
+        assert_eq!(ctrl.selected_input_id(), Some("in-mac"));
+        let pinned_starts = *starts.lock().unwrap();
+
+        *inputs.lock().unwrap() = vec![
+            dev("in-mac", "MacBook Mic", false),
+            dev("in-studio", "Studio Mic", true),
+        ];
+        ctrl.refresh_devices();
+        assert_eq!(ctrl.selected_input_id(), Some("in-mac"));
+        assert_eq!(*starts.lock().unwrap(), pinned_starts);
+
+        // Switching back to System Default moves to current OS default (Studio Mic).
+        ctrl.select_default_input();
+        assert!(ctrl.follow_default_input());
+        assert_eq!(ctrl.selected_input_id(), Some("in-studio"));
+        assert_eq!(ctrl.current_params().voice_boost_pct, 15.0);
+        assert_eq!(*starts.lock().unwrap(), pinned_starts + 1);
+
+        // Pinning the device that is currently default still disables follow mode.
+        ctrl.select_input("in-studio".to_owned());
+        assert!(!ctrl.follow_default_input());
+        assert_eq!(ctrl.selected_input_id(), Some("in-studio"));
+        assert_eq!(*starts.lock().unwrap(), pinned_starts + 1);
     }
 }
