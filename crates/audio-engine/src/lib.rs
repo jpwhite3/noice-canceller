@@ -6,6 +6,8 @@ pub mod filters;
 pub mod leveler;
 pub mod params;
 pub mod pipeline;
+pub mod resample;
+pub mod ring;
 
 pub use params::{DenoiseMode, DspParams, HumFrequency, MeterSnapshot, SharedMeters, SharedParams};
 
