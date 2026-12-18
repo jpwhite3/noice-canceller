@@ -102,12 +102,14 @@ impl AudioBackend for CpalBackend {
         config: SessionConfig,
         cached_pipeline: Option<DspPipeline>,
     ) -> Result<StartedSession, SessionError> {
+        let initial_mode = config.params.snapshot().mode;
         let (pipeline, warning) = match cached_pipeline {
             Some(mut pipeline) => {
                 pipeline.reset();
-                (pipeline, None)
+                let warn = ensure_mode_loaded(&mut pipeline, initial_mode);
+                (pipeline, warn)
             }
-            None => build_default_pipeline(),
+            None => build_pipeline_for_mode(initial_mode),
         };
         let session = AudioSession::start(config, pipeline)?;
         Ok(StartedSession {
@@ -117,38 +119,54 @@ impl AudioBackend for CpalBackend {
     }
 }
 
-fn build_default_pipeline() -> (DspPipeline, Option<String>) {
-    let low_latency: Box<dyn Denoiser> =
-        match DeepFilterDenoiser::from_default_model(DenoiseMode::LowLatency) {
-            Ok(denoiser) => Box::new(denoiser),
-            Err(err) => {
-                return (
-                    DspPipeline::new(
-                        INTERNAL_SAMPLE_RATE as f32,
-                        Box::new(PassThroughDenoiser::new()),
-                    ),
-                    Some(format!(
-                        "Noise model unavailable, running pass-through ({err})"
-                    )),
-                );
-            }
-        };
+fn mode_display_name(mode: DenoiseMode) -> &'static str {
+    match mode {
+        DenoiseMode::LowLatency => "Low-Latency",
+        DenoiseMode::Quality => "Quality",
+    }
+}
 
-    let (quality, warning): (Option<Box<dyn Denoiser>>, Option<String>) =
-        match DeepFilterDenoiser::from_default_model(DenoiseMode::Quality) {
-            Ok(denoiser) => (Some(Box::new(denoiser)), None),
-            Err(err) => (
+/// Loads only the requested `mode` model at startup so unused models consume zero RAM.
+fn build_pipeline_for_mode(mode: DenoiseMode) -> (DspPipeline, Option<String>) {
+    match DeepFilterDenoiser::from_default_model(mode) {
+        Ok(denoiser) => {
+            let (ll, q) = match mode {
+                DenoiseMode::LowLatency => (Some(Box::new(denoiser) as Box<dyn Denoiser>), None),
+                DenoiseMode::Quality => (None, Some(Box::new(denoiser) as Box<dyn Denoiser>)),
+            };
+            (
+                DspPipeline::with_optional_mode_denoisers(INTERNAL_SAMPLE_RATE as f32, ll, q),
                 None,
-                Some(format!(
-                    "Quality model unavailable, using Low Latency ({err})"
-                )),
+            )
+        }
+        Err(err) => (
+            DspPipeline::new(
+                INTERNAL_SAMPLE_RATE as f32,
+                Box::new(PassThroughDenoiser::new()),
             ),
-        };
+            Some(format!(
+                "{} model unavailable, running pass-through ({err})",
+                mode_display_name(mode)
+            )),
+        ),
+    }
+}
 
-    (
-        DspPipeline::with_mode_denoisers(INTERNAL_SAMPLE_RATE as f32, low_latency, quality),
-        warning,
-    )
+/// Lazily loads `mode` into an existing pipeline if not already present.
+fn ensure_mode_loaded(pipeline: &mut DspPipeline, mode: DenoiseMode) -> Option<String> {
+    if pipeline.has_mode_denoiser(mode) {
+        return None;
+    }
+    match DeepFilterDenoiser::from_default_model(mode) {
+        Ok(denoiser) => {
+            pipeline.set_mode_denoiser(mode, Box::new(denoiser));
+            None
+        }
+        Err(err) => Some(format!(
+            "{} model unavailable, keeping current model ({err})",
+            mode_display_name(mode)
+        )),
+    }
 }
 
 /// Coordinates per-microphone profiles, audio device selection, DSP parameters,
@@ -171,6 +189,7 @@ pub struct AppController {
     monitor_warning: Option<String>,
     model_warning: Option<String>,
     cached_pipeline: Option<DspPipeline>,
+    attempted_modes: [bool; 2],
     session: Option<Box<dyn AudioSessionHandle>>,
     last_error: Option<String>,
     save_dirty: bool,
@@ -207,6 +226,7 @@ impl AppController {
             monitor_warning: None,
             model_warning: None,
             cached_pipeline: None,
+            attempted_modes: [false; 2],
             session: None,
             last_error: None,
             save_dirty: false,
@@ -415,6 +435,7 @@ impl AppController {
         voice_boost_pct: f32,
         mode: DenoiseMode,
     ) {
+        let prev_mode = self.params.snapshot().mode;
         let bypass = self.params.snapshot().bypass;
         let next = DspParams {
             bypass,
@@ -439,6 +460,14 @@ impl AppController {
                 MicProfile::from_dsp_params(display_name, &sanitized),
             );
             self.mark_dirty();
+        }
+
+        // Lazily load the requested mode model on first switch to that mode.
+        if mode != prev_mode
+            && !self.attempted_modes[Self::mode_index(mode)]
+            && self.session.is_some()
+        {
+            self.start_or_restart_session();
         }
     }
 
@@ -651,6 +680,13 @@ impl AppController {
         }
     }
 
+    fn mode_index(mode: DenoiseMode) -> usize {
+        match mode {
+            DenoiseMode::LowLatency => 0,
+            DenoiseMode::Quality => 1,
+        }
+    }
+
     fn apply_profile_for_input(&mut self, device_id: &str, display_name: &str) {
         let bypass = self.params.snapshot().bypass;
         let (profile, migrated) = self
@@ -735,11 +771,13 @@ impl AppController {
             meters: Arc::clone(&self.meters),
         };
 
+        let initial_mode = self.params.snapshot().mode;
         let cached_pipeline = self.cached_pipeline.take();
         let reused_pipeline = cached_pipeline.is_some();
         match self.backend.start_session(config, cached_pipeline) {
             Ok(started) => {
                 self.session = Some(started.handle);
+                self.attempted_modes[Self::mode_index(initial_mode)] = true;
                 if started.warning.is_some() || !reused_pipeline {
                     self.model_warning = started.warning;
                 }
@@ -950,7 +988,13 @@ mod tests {
         ctrl.set_bypass(false);
         assert_eq!(ctrl.status(), AppStatus::Active);
 
-        // Updating params applies immediately without restarting session.
+        // Updating non-mode params applies immediately without restarting session.
+        ctrl.update_profile_params(90.0, false, HumFrequency::Hz50, 40.0, DenoiseMode::Quality);
+        assert_eq!(ctrl.current_params().cleanup_pct, 90.0);
+        assert_eq!(*starts.lock().unwrap(), initial_starts);
+
+        // First switch to a mode not yet loaded restarts once to lazily load it;
+        // subsequent switches between loaded modes do not restart.
         ctrl.update_profile_params(
             90.0,
             false,
@@ -958,8 +1002,10 @@ mod tests {
             40.0,
             DenoiseMode::LowLatency,
         );
-        assert_eq!(ctrl.current_params().cleanup_pct, 90.0);
-        assert_eq!(*starts.lock().unwrap(), initial_starts);
+        assert_eq!(*starts.lock().unwrap(), initial_starts + 1);
+        ctrl.update_profile_params(90.0, false, HumFrequency::Hz50, 40.0, DenoiseMode::Quality);
+        assert_eq!(*starts.lock().unwrap(), initial_starts + 1);
+        let after_lazy_starts = *starts.lock().unwrap();
 
         // Immediate tick before debounce window should not flush yet.
         ctrl.tick();
@@ -984,7 +1030,7 @@ mod tests {
         ctrl.select_input("in-mac".to_owned());
         assert_eq!(ctrl.current_params().cleanup_pct, 75.0);
         assert_eq!(ctrl.current_params().voice_boost_pct, 65.0);
-        assert_eq!(*starts.lock().unwrap(), initial_starts + 1);
+        assert_eq!(*starts.lock().unwrap(), after_lazy_starts + 1);
     }
 
     #[test]

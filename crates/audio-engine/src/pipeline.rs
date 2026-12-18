@@ -36,7 +36,7 @@ pub struct DspPipeline {
     hpf: HighPassFilter,
     hum_notch: HumNotchFilter,
     leveler: VoiceLeveler,
-    low_latency_denoiser: Box<dyn Denoiser>,
+    low_latency_denoiser: Option<Box<dyn Denoiser>>,
     quality_denoiser: Option<Box<dyn Denoiser>>,
     raw_buf: [f32; FRAME_SIZE],
     work_buf: [f32; FRAME_SIZE],
@@ -60,6 +60,16 @@ impl DspPipeline {
         low_latency: Box<dyn Denoiser>,
         quality: Option<Box<dyn Denoiser>>,
     ) -> Self {
+        Self::with_optional_mode_denoisers(sample_rate, Some(low_latency), quality)
+    }
+
+    /// Creates a pipeline with optional `LowLatency` and `Quality` denoisers so callers
+    /// can load only the active mode at startup and lazily attach the other mode later.
+    pub fn with_optional_mode_denoisers(
+        sample_rate: f32,
+        low_latency: Option<Box<dyn Denoiser>>,
+        quality: Option<Box<dyn Denoiser>>,
+    ) -> Self {
         Self {
             hpf: HighPassFilter::default_voice(sample_rate),
             hum_notch: HumNotchFilter::new(sample_rate, DspParams::default().hum_freq),
@@ -70,6 +80,22 @@ impl DspPipeline {
             work_buf: [0.0; FRAME_SIZE],
             denoise_buf: [0.0; FRAME_SIZE],
             bypass_mix: 0.0,
+        }
+    }
+
+    /// Returns `true` if a denoiser specifically built for `mode` is currently loaded.
+    pub fn has_mode_denoiser(&self, mode: DenoiseMode) -> bool {
+        match mode {
+            DenoiseMode::LowLatency => self.low_latency_denoiser.is_some(),
+            DenoiseMode::Quality => self.quality_denoiser.is_some(),
+        }
+    }
+
+    /// Installs or replaces the denoiser for `mode` (call off the real-time audio thread).
+    pub fn set_mode_denoiser(&mut self, mode: DenoiseMode, denoiser: Box<dyn Denoiser>) {
+        match mode {
+            DenoiseMode::LowLatency => self.low_latency_denoiser = Some(denoiser),
+            DenoiseMode::Quality => self.quality_denoiser = Some(denoiser),
         }
     }
 
@@ -114,15 +140,20 @@ impl DspPipeline {
                 DenoiseMode::Quality => self
                     .quality_denoiser
                     .as_deref_mut()
-                    .unwrap_or(&mut *self.low_latency_denoiser),
-                DenoiseMode::LowLatency => &mut *self.low_latency_denoiser,
+                    .or(self.low_latency_denoiser.as_deref_mut()),
+                DenoiseMode::LowLatency => self
+                    .low_latency_denoiser
+                    .as_deref_mut()
+                    .or(self.quality_denoiser.as_deref_mut()),
             };
-            denoiser.set_cleanup_pct(cleanup_pct);
-            if denoiser
-                .process_frame(&self.work_buf, &mut self.denoise_buf)
-                .is_ok()
-            {
-                self.work_buf.copy_from_slice(&self.denoise_buf);
+            if let Some(denoiser) = denoiser {
+                denoiser.set_cleanup_pct(cleanup_pct);
+                if denoiser
+                    .process_frame(&self.work_buf, &mut self.denoise_buf)
+                    .is_ok()
+                {
+                    self.work_buf.copy_from_slice(&self.denoise_buf);
+                }
             }
         }
 
@@ -179,7 +210,9 @@ impl DspPipeline {
         self.hpf.reset();
         self.hum_notch.reset();
         self.leveler.reset();
-        self.low_latency_denoiser.reset();
+        if let Some(denoiser) = self.low_latency_denoiser.as_mut() {
+            denoiser.reset();
+        }
         if let Some(quality) = self.quality_denoiser.as_mut() {
             quality.reset();
         }

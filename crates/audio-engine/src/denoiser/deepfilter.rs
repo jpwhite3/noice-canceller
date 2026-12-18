@@ -2,6 +2,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use deep_filter_rt::tract::{DfParams, DfTract, RuntimeParams};
 use flate2::read::GzDecoder;
@@ -34,13 +35,19 @@ const QUALITY_MODEL_FILENAME: &str = "DeepFilterNet3_onnx.tar.gz";
 ///   attenuation limit < `0.01 dB`), `log::debug!` (in `set_atten_lim`), and `log::trace!`
 ///   (in `process_raw`). Applications installing a global `log` subscriber must suppress or
 ///   filter out the `deep_filter_rt` target to prevent I/O/locking on the audio callback thread.
-/// - **Reset memory trade-off:** `deep-filter-rt 0.2.0`'s `DfTract` does not expose a lightweight
-///   state reset method, so this wrapper retains an `initial_tract` clone (2× model RAM) to make
-///   `reset()` exact and free of disk reloads or ONNX recompilation. Callers should reuse a
-///   [`DspPipeline`](crate::pipeline::DspPipeline) across device switches rather than rebuilding.
+/// - **Reset trade-off:** `deep-filter-rt 0.2.0`'s `DfTract` does not expose a lightweight
+///   state reset method. Rather than holding a full duplicate `DfTract` clone in memory, this
+///   wrapper remembers its source path (or compressed archive bytes when loaded via
+///   [`from_bytes`](Self::from_bytes)) and rebuilds `DfTract` on [`reset`](Denoiser::reset).
+///   Callers should keep `reset()` off the real-time audio callback thread.
+enum ResetSource {
+    Path(PathBuf),
+    Bytes(Arc<[u8]>),
+}
+
 pub struct DeepFilterDenoiser {
     tract: DfTract,
-    initial_tract: DfTract,
+    reset_source: ResetSource,
     mode: DenoiseMode,
     input_buf: Array2<f32>,
     output_buf: Array2<f32>,
@@ -52,32 +59,13 @@ impl DeepFilterDenoiser {
     /// Loads a DeepFilterNet3 model from an in-memory `.tar.gz` archive containing
     /// `config.ini`, `enc.onnx`, `erb_dec.onnx`, and `df_dec.onnx`.
     pub fn from_bytes(model_tar_gz: &[u8], mode: DenoiseMode) -> Result<Self, DenoiserError> {
-        let df_params = parse_model_tar_gz(model_tar_gz)?;
         let default_cleanup = DspParams::default().cleanup_pct;
         let initial_atten_db = cleanup_pct_to_atten_lim_db(default_cleanup);
-        let runtime_params = RuntimeParams::default_with_ch(1).with_atten_lim(initial_atten_db);
-
-        let tract = DfTract::new(df_params, &runtime_params)
-            .map_err(|err| DenoiserError::ModelLoad(format!("{err:#}")))?;
-
-        if tract.sr != INTERNAL_SAMPLE_RATE as usize {
-            return Err(DenoiserError::ModelLoad(format!(
-                "unsupported model sample rate {} Hz (expected {} Hz)",
-                tract.sr, INTERNAL_SAMPLE_RATE
-            )));
-        }
-        if tract.hop_size != FRAME_SIZE {
-            return Err(DenoiserError::ModelLoad(format!(
-                "unsupported model hop size {} (expected {})",
-                tract.hop_size, FRAME_SIZE
-            )));
-        }
-
-        let initial_tract = tract.clone();
+        let tract = build_tract_from_bytes(model_tar_gz, initial_atten_db)?;
 
         Ok(Self {
             tract,
-            initial_tract,
+            reset_source: ResetSource::Bytes(Arc::from(model_tar_gz)),
             mode,
             input_buf: Array2::zeros((1, FRAME_SIZE)),
             output_buf: Array2::zeros((1, FRAME_SIZE)),
@@ -87,11 +75,26 @@ impl DeepFilterDenoiser {
     }
 
     /// Loads a DeepFilterNet3 model from a `.tar.gz` file at `path`.
+    ///
+    /// Retains only `path` (not the archive bytes or a duplicate `DfTract`) for
+    /// [`reset`](Denoiser::reset), minimizing idle RAM usage.
     pub fn from_path(path: &Path, mode: DenoiseMode) -> Result<Self, DenoiserError> {
         let bytes = std::fs::read(path).map_err(|err| {
             DenoiserError::ModelLoad(format!("could not read {}: {err}", path.display()))
         })?;
-        Self::from_bytes(&bytes, mode)
+        let default_cleanup = DspParams::default().cleanup_pct;
+        let initial_atten_db = cleanup_pct_to_atten_lim_db(default_cleanup);
+        let tract = build_tract_from_bytes(&bytes, initial_atten_db)?;
+
+        Ok(Self {
+            tract,
+            reset_source: ResetSource::Path(path.to_path_buf()),
+            mode,
+            input_buf: Array2::zeros((1, FRAME_SIZE)),
+            output_buf: Array2::zeros((1, FRAME_SIZE)),
+            cleanup_pct: default_cleanup,
+            last_atten_lim_db: initial_atten_db,
+        })
     }
 
     /// Loads the default DeepFilterNet3 model tarball for `mode` from the models directory.
@@ -178,14 +181,47 @@ impl Denoiser for DeepFilterDenoiser {
     }
 
     fn reset(&mut self) {
-        let mut fresh = self.initial_tract.clone();
         let atten_db = cleanup_pct_to_atten_lim_db(self.cleanup_pct);
-        fresh.set_atten_lim(atten_db);
-        self.last_atten_lim_db = atten_db;
-        self.tract = fresh;
+        let reloaded = match &self.reset_source {
+            ResetSource::Path(path) => std::fs::read(path)
+                .map_err(|err| {
+                    DenoiserError::ModelLoad(format!("could not read {}: {err}", path.display()))
+                })
+                .and_then(|bytes| build_tract_from_bytes(&bytes, atten_db)),
+            ResetSource::Bytes(bytes) => build_tract_from_bytes(bytes, atten_db),
+        };
+        if let Ok(fresh) = reloaded {
+            self.tract = fresh;
+            self.last_atten_lim_db = atten_db;
+        }
         self.input_buf.fill(0.0);
         self.output_buf.fill(0.0);
     }
+}
+
+fn build_tract_from_bytes(
+    model_tar_gz: &[u8],
+    atten_lim_db: f32,
+) -> Result<DfTract, DenoiserError> {
+    let df_params = parse_model_tar_gz(model_tar_gz)?;
+    let runtime_params = RuntimeParams::default_with_ch(1).with_atten_lim(atten_lim_db);
+    let tract = DfTract::new(df_params, &runtime_params)
+        .map_err(|err| DenoiserError::ModelLoad(format!("{err:#}")))?;
+
+    if tract.sr != INTERNAL_SAMPLE_RATE as usize {
+        return Err(DenoiserError::ModelLoad(format!(
+            "unsupported model sample rate {} Hz (expected {} Hz)",
+            tract.sr, INTERNAL_SAMPLE_RATE
+        )));
+    }
+    if tract.hop_size != FRAME_SIZE {
+        return Err(DenoiserError::ModelLoad(format!(
+            "unsupported model hop size {} (expected {})",
+            tract.hop_size, FRAME_SIZE
+        )));
+    }
+
+    Ok(tract)
 }
 
 fn model_filename_for_mode(mode: DenoiseMode) -> &'static str {
