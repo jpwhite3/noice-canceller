@@ -17,8 +17,17 @@ pub enum TrayEvent {
     Quit,
 }
 
-/// Tracks left/right press state so simultaneous left+right clicks and
-/// right-clicks (macOS two-finger tap) toggle bypass cleanly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TrayClickAction {
+    ToggleWindow,
+    ToggleBypass,
+    ShowMenu,
+}
+
+/// Tracks left/right press state so:
+/// - left-click alone toggles the panel window,
+/// - right-click alone opens the context menu,
+/// - simultaneous left+right click toggles bypass once (suppressing both panel and menu).
 #[derive(Default)]
 struct TrayClickTracker {
     left_down: bool,
@@ -27,13 +36,13 @@ struct TrayClickTracker {
 }
 
 impl TrayClickTracker {
-    fn handle(&mut self, button: MouseButton, state: MouseButtonState) -> Option<TrayEvent> {
+    fn handle(&mut self, button: MouseButton, state: MouseButtonState) -> Option<TrayClickAction> {
         match (button, state) {
             (MouseButton::Left, MouseButtonState::Down) => {
                 self.left_down = true;
                 if self.right_down && !self.chord_triggered {
                     self.chord_triggered = true;
-                    return Some(TrayEvent::ToggleBypass);
+                    return Some(TrayClickAction::ToggleBypass);
                 }
                 None
             }
@@ -41,7 +50,7 @@ impl TrayClickTracker {
                 self.right_down = true;
                 if self.left_down && !self.chord_triggered {
                     self.chord_triggered = true;
-                    return Some(TrayEvent::ToggleBypass);
+                    return Some(TrayClickAction::ToggleBypass);
                 }
                 None
             }
@@ -53,7 +62,7 @@ impl TrayClickTracker {
                     }
                     None
                 } else {
-                    Some(TrayEvent::ToggleWindow)
+                    Some(TrayClickAction::ToggleWindow)
                 }
             }
             (MouseButton::Right, MouseButtonState::Up) => {
@@ -64,7 +73,7 @@ impl TrayClickTracker {
                     }
                     None
                 } else {
-                    Some(TrayEvent::ToggleBypass)
+                    Some(TrayClickAction::ShowMenu)
                 }
             }
             _ => None,
@@ -123,7 +132,8 @@ impl TrayHandle {
             .with_menu_on_left_click(false)
             .build()
             .map_err(|err| format!("failed to create tray icon: {err}"))?;
-        // Secondary click (macOS two-finger tap) toggles bypass instead of opening the menu.
+        // Defer context menu to Right Up so a simultaneous Left+Right chord can
+        // toggle bypass without popping up the menu on Right Down.
         tray.set_show_menu_on_right_click(false);
 
         Ok(Self {
@@ -155,6 +165,7 @@ impl TrayHandle {
     /// Drains all pending tray icon and menu events.
     pub fn poll_events(&mut self) -> Vec<TrayEvent> {
         let mut events = Vec::new();
+        let mut show_menu = false;
 
         for icon_event in TrayIconEvent::receiver().try_iter() {
             if let TrayIconEvent::Click {
@@ -165,11 +176,24 @@ impl TrayHandle {
             } = icon_event
             {
                 if id == self.tray.id() {
-                    if let Some(ev) = self.clicks.handle(button, button_state) {
-                        events.push(ev);
+                    match self.clicks.handle(button, button_state) {
+                        Some(TrayClickAction::ToggleWindow) => {
+                            events.push(TrayEvent::ToggleWindow);
+                        }
+                        Some(TrayClickAction::ToggleBypass) => {
+                            events.push(TrayEvent::ToggleBypass);
+                        }
+                        Some(TrayClickAction::ShowMenu) => {
+                            show_menu = true;
+                        }
+                        None => {}
                     }
                 }
             }
+        }
+
+        if show_menu {
+            self.tray.show_menu();
         }
 
         for menu_event in MenuEvent::receiver().try_iter() {
@@ -331,8 +355,8 @@ mod tests {
     }
 
     #[test]
-    fn click_tracker_toggles_bypass_on_right_click_and_both_buttons() {
-        // Left click toggles panel window.
+    fn click_tracker_only_toggles_bypass_on_simultaneous_left_and_right() {
+        // Left click alone toggles panel window.
         let mut tracker = TrayClickTracker::default();
         assert_eq!(
             tracker.handle(MouseButton::Left, MouseButtonState::Down),
@@ -340,27 +364,27 @@ mod tests {
         );
         assert_eq!(
             tracker.handle(MouseButton::Left, MouseButtonState::Up),
-            Some(TrayEvent::ToggleWindow)
+            Some(TrayClickAction::ToggleWindow)
         );
 
-        // Right click (macOS two-finger tap) toggles bypass once.
+        // Right click alone opens context menu (NOT bypass).
         assert_eq!(
             tracker.handle(MouseButton::Right, MouseButtonState::Down),
             None
         );
         assert_eq!(
             tracker.handle(MouseButton::Right, MouseButtonState::Up),
-            Some(TrayEvent::ToggleBypass)
+            Some(TrayClickAction::ShowMenu)
         );
 
-        // Simultaneous left + right click (left first) toggles bypass once, never panel.
+        // Simultaneous left + right click (left first) toggles bypass once, never panel/menu.
         assert_eq!(
             tracker.handle(MouseButton::Left, MouseButtonState::Down),
             None
         );
         assert_eq!(
             tracker.handle(MouseButton::Right, MouseButtonState::Down),
-            Some(TrayEvent::ToggleBypass)
+            Some(TrayClickAction::ToggleBypass)
         );
         assert_eq!(
             tracker.handle(MouseButton::Left, MouseButtonState::Up),
@@ -371,14 +395,14 @@ mod tests {
             None
         );
 
-        // Simultaneous right + left click (right first) toggles bypass once, never panel.
+        // Simultaneous right + left click (right first) toggles bypass once, never panel/menu.
         assert_eq!(
             tracker.handle(MouseButton::Right, MouseButtonState::Down),
             None
         );
         assert_eq!(
             tracker.handle(MouseButton::Left, MouseButtonState::Down),
-            Some(TrayEvent::ToggleBypass)
+            Some(TrayClickAction::ToggleBypass)
         );
         assert_eq!(
             tracker.handle(MouseButton::Right, MouseButtonState::Up),
@@ -389,14 +413,22 @@ mod tests {
             None
         );
 
-        // Subsequent normal left click works cleanly after chord reset.
+        // Subsequent normal left click and right click work cleanly after chord reset.
         assert_eq!(
             tracker.handle(MouseButton::Left, MouseButtonState::Down),
             None
         );
         assert_eq!(
             tracker.handle(MouseButton::Left, MouseButtonState::Up),
-            Some(TrayEvent::ToggleWindow)
+            Some(TrayClickAction::ToggleWindow)
+        );
+        assert_eq!(
+            tracker.handle(MouseButton::Right, MouseButtonState::Down),
+            None
+        );
+        assert_eq!(
+            tracker.handle(MouseButton::Right, MouseButtonState::Up),
+            Some(TrayClickAction::ShowMenu)
         );
     }
 }
