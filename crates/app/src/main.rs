@@ -1,6 +1,7 @@
 //! Desktop menu-bar application entry point for NoiceCanceller.
 
 pub mod controller;
+pub mod hotkey;
 pub mod profiles;
 pub mod tray;
 pub mod ui;
@@ -11,6 +12,7 @@ use audio_engine::branding;
 use eframe::egui;
 
 use crate::controller::AppController;
+use crate::hotkey::BypassHotkey;
 use crate::profiles::ProfileStore;
 use crate::tray::{TrayEvent, TrayHandle};
 
@@ -22,6 +24,9 @@ struct NoiceCancellerApp {
     tray: Option<TrayHandle>,
     tray_init_attempted: bool,
     tray_error: Option<String>,
+    bypass_hotkey: Option<BypassHotkey>,
+    hotkey_init_attempted: bool,
+    hotkey_error: Option<String>,
     window_visible: bool,
     quitting: bool,
 }
@@ -34,8 +39,22 @@ impl NoiceCancellerApp {
             tray: None,
             tray_init_attempted: false,
             tray_error: None,
+            bypass_hotkey: None,
+            hotkey_init_attempted: false,
+            hotkey_error: None,
             window_visible: true,
             quitting: false,
+        }
+    }
+
+    fn ensure_hotkey(&mut self) {
+        if self.hotkey_init_attempted {
+            return;
+        }
+        self.hotkey_init_attempted = true;
+        match BypassHotkey::register() {
+            Ok(hotkey) => self.bypass_hotkey = Some(hotkey),
+            Err(err) => self.hotkey_error = Some(err),
         }
     }
 
@@ -54,7 +73,7 @@ impl NoiceCancellerApp {
     }
 
     fn handle_tray_events(&mut self, ctx: &egui::Context) {
-        let Some(tray) = self.tray.as_mut() else {
+        let Some(tray) = self.tray.as_ref() else {
             return;
         };
         let events = tray.poll_events();
@@ -83,11 +102,21 @@ impl NoiceCancellerApp {
 
 impl eframe::App for NoiceCancellerApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // On macOS, tray-icon must initialize on the main thread after the event loop is running.
+        // On macOS, tray-icon and global-hotkey must initialize on the main thread after startup.
         self.ensure_tray();
+        self.ensure_hotkey();
 
         self.controller.tick();
         self.handle_tray_events(ctx);
+
+        if self
+            .bypass_hotkey
+            .as_ref()
+            .is_some_and(BypassHotkey::poll_toggled)
+        {
+            let next_bypass = !self.controller.current_params().bypass;
+            self.controller.set_bypass(next_bypass);
+        }
 
         if let Some(tray) = self.tray.as_mut() {
             tray.update_status(self.controller.status());
@@ -123,6 +152,14 @@ impl eframe::App for NoiceCancellerApp {
                         egui::RichText::new(format!("Tray unavailable: {err}"))
                             .small()
                             .color(egui::Color32::from_rgb(0xEF, 0x44, 0x44)),
+                    );
+                    ui.separator();
+                }
+                if let Some(err) = &self.hotkey_error {
+                    ui.label(
+                        egui::RichText::new(format!("Shortcut unavailable: {err}"))
+                            .small()
+                            .color(egui::Color32::from_rgb(0xF5, 0x9E, 0x0B)),
                     );
                     ui.separator();
                 }

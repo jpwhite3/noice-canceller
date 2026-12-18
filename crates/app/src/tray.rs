@@ -5,6 +5,7 @@ use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::controller::AppStatus;
+use crate::hotkey::BYPASS_SHORTCUT_LABEL;
 
 /// Width and height of the procedurally generated menu-bar status icon (px).
 pub const ICON_SIZE: u32 = 22;
@@ -17,70 +18,6 @@ pub enum TrayEvent {
     Quit,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TrayClickAction {
-    ToggleWindow,
-    ToggleBypass,
-    ShowMenu,
-}
-
-/// Tracks left/right press state so:
-/// - left-click alone toggles the panel window,
-/// - right-click alone opens the context menu,
-/// - simultaneous left+right click toggles bypass once (suppressing both panel and menu).
-#[derive(Default)]
-struct TrayClickTracker {
-    left_down: bool,
-    right_down: bool,
-    chord_triggered: bool,
-}
-
-impl TrayClickTracker {
-    fn handle(&mut self, button: MouseButton, state: MouseButtonState) -> Option<TrayClickAction> {
-        match (button, state) {
-            (MouseButton::Left, MouseButtonState::Down) => {
-                self.left_down = true;
-                if self.right_down && !self.chord_triggered {
-                    self.chord_triggered = true;
-                    return Some(TrayClickAction::ToggleBypass);
-                }
-                None
-            }
-            (MouseButton::Right, MouseButtonState::Down) => {
-                self.right_down = true;
-                if self.left_down && !self.chord_triggered {
-                    self.chord_triggered = true;
-                    return Some(TrayClickAction::ToggleBypass);
-                }
-                None
-            }
-            (MouseButton::Left, MouseButtonState::Up) => {
-                self.left_down = false;
-                if self.chord_triggered {
-                    if !self.right_down {
-                        self.chord_triggered = false;
-                    }
-                    None
-                } else {
-                    Some(TrayClickAction::ToggleWindow)
-                }
-            }
-            (MouseButton::Right, MouseButtonState::Up) => {
-                self.right_down = false;
-                if self.chord_triggered {
-                    if !self.left_down {
-                        self.chord_triggered = false;
-                    }
-                    None
-                } else {
-                    Some(TrayClickAction::ShowMenu)
-                }
-            }
-            _ => None,
-        }
-    }
-}
-
 /// Manages the native menu-bar icon, context menu, and status tinting.
 pub struct TrayHandle {
     tray: TrayIcon,
@@ -90,7 +27,6 @@ pub struct TrayHandle {
     toggle_bypass_id: MenuId,
     quit_id: MenuId,
     last_status: AppStatus,
-    clicks: TrayClickTracker,
 }
 
 impl TrayHandle {
@@ -132,9 +68,6 @@ impl TrayHandle {
             .with_menu_on_left_click(false)
             .build()
             .map_err(|err| format!("failed to create tray icon: {err}"))?;
-        // Defer context menu to Right Up so a simultaneous Left+Right chord can
-        // toggle bypass without popping up the menu on Right Down.
-        tray.set_show_menu_on_right_click(false);
 
         Ok(Self {
             tray,
@@ -144,7 +77,6 @@ impl TrayHandle {
             toggle_bypass_id,
             quit_id,
             last_status: status,
-            clicks: TrayClickTracker::default(),
         })
     }
 
@@ -163,37 +95,21 @@ impl TrayHandle {
     }
 
     /// Drains all pending tray icon and menu events.
-    pub fn poll_events(&mut self) -> Vec<TrayEvent> {
+    pub fn poll_events(&self) -> Vec<TrayEvent> {
         let mut events = Vec::new();
-        let mut show_menu = false;
 
         for icon_event in TrayIconEvent::receiver().try_iter() {
             if let TrayIconEvent::Click {
                 id,
-                button,
-                button_state,
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
                 ..
             } = icon_event
             {
                 if id == self.tray.id() {
-                    match self.clicks.handle(button, button_state) {
-                        Some(TrayClickAction::ToggleWindow) => {
-                            events.push(TrayEvent::ToggleWindow);
-                        }
-                        Some(TrayClickAction::ToggleBypass) => {
-                            events.push(TrayEvent::ToggleBypass);
-                        }
-                        Some(TrayClickAction::ShowMenu) => {
-                            show_menu = true;
-                        }
-                        None => {}
-                    }
+                    events.push(TrayEvent::ToggleWindow);
                 }
             }
-        }
-
-        if show_menu {
-            self.tray.show_menu();
         }
 
         for menu_event in MenuEvent::receiver().try_iter() {
@@ -230,11 +146,11 @@ fn status_tooltip(status: &AppStatus) -> String {
     }
 }
 
-fn bypass_menu_text(status: &AppStatus) -> &'static str {
+fn bypass_menu_text(status: &AppStatus) -> String {
     if matches!(status, AppStatus::Bypassed) {
-        "Resume Noise Cleanup"
+        format!("Resume Noise Cleanup ({BYPASS_SHORTCUT_LABEL})")
     } else {
-        "Bypass Noise Cleanup"
+        format!("Bypass Noise Cleanup ({BYPASS_SHORTCUT_LABEL})")
     }
 }
 
@@ -347,88 +263,13 @@ mod tests {
         let active = status_tooltip(&AppStatus::Active);
         assert!(active.contains(branding::APP_NAME));
         assert!(active.contains("Active"));
-        assert_eq!(bypass_menu_text(&AppStatus::Active), "Bypass Noise Cleanup");
+        assert_eq!(
+            bypass_menu_text(&AppStatus::Active),
+            format!("Bypass Noise Cleanup ({BYPASS_SHORTCUT_LABEL})")
+        );
         assert_eq!(
             bypass_menu_text(&AppStatus::Bypassed),
-            "Resume Noise Cleanup"
-        );
-    }
-
-    #[test]
-    fn click_tracker_only_toggles_bypass_on_simultaneous_left_and_right() {
-        // Left click alone toggles panel window.
-        let mut tracker = TrayClickTracker::default();
-        assert_eq!(
-            tracker.handle(MouseButton::Left, MouseButtonState::Down),
-            None
-        );
-        assert_eq!(
-            tracker.handle(MouseButton::Left, MouseButtonState::Up),
-            Some(TrayClickAction::ToggleWindow)
-        );
-
-        // Right click alone opens context menu (NOT bypass).
-        assert_eq!(
-            tracker.handle(MouseButton::Right, MouseButtonState::Down),
-            None
-        );
-        assert_eq!(
-            tracker.handle(MouseButton::Right, MouseButtonState::Up),
-            Some(TrayClickAction::ShowMenu)
-        );
-
-        // Simultaneous left + right click (left first) toggles bypass once, never panel/menu.
-        assert_eq!(
-            tracker.handle(MouseButton::Left, MouseButtonState::Down),
-            None
-        );
-        assert_eq!(
-            tracker.handle(MouseButton::Right, MouseButtonState::Down),
-            Some(TrayClickAction::ToggleBypass)
-        );
-        assert_eq!(
-            tracker.handle(MouseButton::Left, MouseButtonState::Up),
-            None
-        );
-        assert_eq!(
-            tracker.handle(MouseButton::Right, MouseButtonState::Up),
-            None
-        );
-
-        // Simultaneous right + left click (right first) toggles bypass once, never panel/menu.
-        assert_eq!(
-            tracker.handle(MouseButton::Right, MouseButtonState::Down),
-            None
-        );
-        assert_eq!(
-            tracker.handle(MouseButton::Left, MouseButtonState::Down),
-            Some(TrayClickAction::ToggleBypass)
-        );
-        assert_eq!(
-            tracker.handle(MouseButton::Right, MouseButtonState::Up),
-            None
-        );
-        assert_eq!(
-            tracker.handle(MouseButton::Left, MouseButtonState::Up),
-            None
-        );
-
-        // Subsequent normal left click and right click work cleanly after chord reset.
-        assert_eq!(
-            tracker.handle(MouseButton::Left, MouseButtonState::Down),
-            None
-        );
-        assert_eq!(
-            tracker.handle(MouseButton::Left, MouseButtonState::Up),
-            Some(TrayClickAction::ToggleWindow)
-        );
-        assert_eq!(
-            tracker.handle(MouseButton::Right, MouseButtonState::Down),
-            None
-        );
-        assert_eq!(
-            tracker.handle(MouseButton::Right, MouseButtonState::Up),
-            Some(TrayClickAction::ShowMenu)
+            format!("Resume Noise Cleanup ({BYPASS_SHORTCUT_LABEL})")
         );
     }
 }

@@ -114,7 +114,14 @@ fn render_top_bar(
         ui.add_space(6.0);
         let btn_text = if bypass { "Resume" } else { "Bypass" };
         let btn = egui::Button::new(btn_text).selected(bypass);
-        if ui.add(btn).clicked() {
+        if ui
+            .add(btn)
+            .on_hover_text(format!(
+                "Toggle bypass ({})",
+                crate::hotkey::BYPASS_SHORTCUT_LABEL
+            ))
+            .clicked()
+        {
             controller.set_bypass(!bypass);
         }
 
