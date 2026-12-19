@@ -110,9 +110,11 @@ final class EngineBridge {
         observers = obs
         Self.shared = self
 
-        healthTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        let ht = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tickHealth() }
         }
+        RunLoop.main.add(ht, forMode: .common)
+        healthTimer = ht
     }
 
     func shutdown() {
@@ -193,9 +195,12 @@ final class EngineBridge {
         guard meterTimer == nil else { return }
         sampleMeters()
         let interval: TimeInterval = snapshot.lowPower ? 0.040 : 0.025
-        meterTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+        let mt = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.sampleMeters() }
         }
+        // Schedule in `.common` so meters keep updating smoothly during mouse press-and-hold (Raw A/B) & scrolling.
+        RunLoop.main.add(mt, forMode: .common)
+        meterTimer = mt
     }
 
     private func stopMeterSampling() {

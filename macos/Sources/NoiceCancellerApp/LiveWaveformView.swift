@@ -113,9 +113,9 @@ struct LiveWaveformView: View {
                 with: .color(Color.primary.opacity(isHoldingAB ? 0.32 : 0.16))
             )
 
-            // Foreground cleaned voice bar.
+            // Foreground bar: live tint when cleaning, bright orange during Raw A/B hold.
             let cleanRect = CGRect(x: x, y: midY - cleanH * 0.5, width: barW, height: cleanH)
-            let barColor = isActive ? tint : Color.secondary.opacity(0.45)
+            let barColor: Color = isHoldingAB ? .orange : (isActive ? tint : Color.secondary.opacity(0.45))
             context.fill(
                 Path(roundedRect: cleanRect, cornerRadius: barW * 0.5),
                 with: .color(barColor.opacity(0.92))
