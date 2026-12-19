@@ -6,3 +6,5 @@ driver-macos/build/
 models/*.tar.gz
 macos/.build/
 macos/build/
+macos/NoiceCanceller.xcodeproj/project.xcworkspace/
+macos/NoiceCanceller.xcodeproj/xcuserdata/
