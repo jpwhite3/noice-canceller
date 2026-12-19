@@ -582,14 +582,14 @@ fn render_processing_card(
                     &mut mode,
                     &[
                         (
-                            DenoiseMode::Quality,
-                            "Quality",
-                            "~30 ms · ~58 MB RAM · Higher cleanup quality (recommended)",
-                        ),
-                        (
                             DenoiseMode::LowLatency,
                             "Low-Lat",
-                            "~10 ms · ~206 MB RAM · Lowest possible latency",
+                            "~10 ms · ~206 MB RAM · Lowest latency (default)",
+                        ),
+                        (
+                            DenoiseMode::Quality,
+                            "Quality",
+                            "~30 ms · ~58 MB RAM · Higher cleanup quality",
                         ),
                     ],
                     24.0,

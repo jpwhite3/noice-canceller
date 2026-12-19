@@ -8,8 +8,8 @@ const MIN_DB: f32 = -96.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[repr(u8)]
 pub enum DenoiseMode {
-    LowLatency = 0,
     #[default]
+    LowLatency = 0,
     Quality = 1,
 }
 
@@ -59,7 +59,7 @@ impl Default for DspParams {
             hum_cut: true,
             hum_freq: HumFrequency::Hz60,
             voice_boost_pct: 30.0,
-            mode: DenoiseMode::Quality,
+            mode: DenoiseMode::LowLatency,
         }
     }
 }
