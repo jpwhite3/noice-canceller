@@ -1,0 +1,516 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		5FB1C205247FE774378685E2 /* SharedState.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADDD84800FD29D9D51CE2F85 /* SharedState.swift */; };
+		EB7155D48C230148417E3BB4 /* SystemObservers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 363A40CBDAEC75FB15C84788 /* SystemObservers.swift */; };
+		C065F285D0BA4FE46BE4BEBE /* EngineBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C0A300AFBBC6507305013DF /* EngineBridge.swift */; };
+		B7D8ED1579458177C9EAA7BF /* HudOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B26C9114CC651C6944172CE0 /* HudOverlay.swift */; };
+		5395B2300E001FB2BB4FDE42 /* LiveWaveformView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49B54FDCE4C9BB26356C7D96 /* LiveWaveformView.swift */; };
+		20B8CA5A38543E77B668BC8A /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 828148D3889931FDBDBFE444 /* MenuBarPopoverView.swift */; };
+		22C7DF4FB049A9E2CFB7E302 /* NoiceCancellerIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E1145DD496D4562677CED9B /* NoiceCancellerIntents.swift */; };
+		26D6B362E5B4AABBB907867B /* NoiceCancellerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28A7EF4E3F4C3F36F863E87F /* NoiceCancellerApp.swift */; };
+		F3A648331BF2E63B7590EA8F /* SharedState.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADDD84800FD29D9D51CE2F85 /* SharedState.swift */; };
+		17FFB6BE1EE52CD15E3190CB /* NoiceCancellerControlsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92061F016C8E4B76B0E2B2C6 /* NoiceCancellerControlsBundle.swift */; };
+		289B3C0D764752C0427985C4 /* NoiseCleanupControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABEF00EB8BAC9635E5B86FC4 /* NoiseCleanupControl.swift */; };
+		A8ADE655836F027761E4DE8F /* LowPowerControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = D71450F887CB6D1FBDF2E8C7 /* LowPowerControl.swift */; };
+		9604FB7DCB7F6EF81C565013 /* NoiceCancellerControls.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = B2D46BE38FE22A4104CEBBDB /* NoiceCancellerControls.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		3DDC8A1873994FB44CB7AD7F /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 376F4B93F7CC09DA0C8D4927 /* AppIcon.icns */; };
+		A7479F12A6E6C49895FEB0EC /* libnoice_engine.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 2323BB30B4CB117EC9B8DA97 /* libnoice_engine.a */; };
+		76EF3222893DC7F1F91B56A2 /* CoreAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 34D3478C29895DF9571BBB18 /* CoreAudio.framework */; };
+		54CC443465385DECE11130C5 /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5869D572F71695AE2773E000 /* AudioToolbox.framework */; };
+		489DF25B1171DC569432B4EC /* IOKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 062D32B5997A3D6205553427 /* IOKit.framework */; };
+		17ABC8B7EF43C1EF8A909321 /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 25AC56754672FE8BA5A15E5F /* Carbon.framework */; };
+		54AD119CA54CBE2F20ECF61C /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 961B3DC34A21380A16669F62 /* AppKit.framework */; };
+		CA565F7A5BD04C09ED375037 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 95E8FACE3759818A9670D90F /* SwiftUI.framework */; };
+		91BD16AA4560D0F1B1B197AD /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 95E8FACE3759818A9670D90F /* SwiftUI.framework */; };
+		6CDBFD1E2369C0246784767A /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CE04F08AA0F1905F42DA94F /* AppIntents.framework */; };
+		95E97E68494DE5BB896296E8 /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CE04F08AA0F1905F42DA94F /* AppIntents.framework */; };
+		2134674532CDDC79A968D790 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DB7DD1BC9CBCE297D5D27B45 /* WidgetKit.framework */; };
+		BA606BF59D5109B420F78C8E /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DB7DD1BC9CBCE297D5D27B45 /* WidgetKit.framework */; };
+		095972EC2F2341037A6E8E15 /* ServiceManagement.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6DB7B873E84B53FD8B735E21 /* ServiceManagement.framework */; };
+		EEEF2BA9C915463A365AB3F3 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3798E83EDE0FBB4953E679CC /* Security.framework */; };
+		F7CFE4F1EE8B78A6CD58085C /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A092C6A6370FDB451F9146B2 /* SystemConfiguration.framework */; };
+		206E88684914E38C1EC63FA9 /* CoreFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6C379625C399A85BAAC6BF29 /* CoreFoundation.framework */; };
+		69740DF1E10720B0656DADB8 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6FC1FE5CD51390690839ABCC /* AVFoundation.framework */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		5ED87418B795E0BEAF19BDB2 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7B5B169618C73EF2A7216F34;
+			remoteInfo = NoiceCancellerControls;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		354DE1AFDDAA7FBB961D5290 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				9604FB7DCB7F6EF81C565013 /* NoiceCancellerControls.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		ADDD84800FD29D9D51CE2F85 /* SharedState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SharedState.swift"; path = "Sources/NoiceCancellerApp/SharedState.swift"; sourceTree = SOURCE_ROOT; };
+		363A40CBDAEC75FB15C84788 /* SystemObservers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SystemObservers.swift"; path = "Sources/NoiceCancellerApp/SystemObservers.swift"; sourceTree = SOURCE_ROOT; };
+		9C0A300AFBBC6507305013DF /* EngineBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "EngineBridge.swift"; path = "Sources/NoiceCancellerApp/EngineBridge.swift"; sourceTree = SOURCE_ROOT; };
+		B26C9114CC651C6944172CE0 /* HudOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HudOverlay.swift"; path = "Sources/NoiceCancellerApp/HudOverlay.swift"; sourceTree = SOURCE_ROOT; };
+		49B54FDCE4C9BB26356C7D96 /* LiveWaveformView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LiveWaveformView.swift"; path = "Sources/NoiceCancellerApp/LiveWaveformView.swift"; sourceTree = SOURCE_ROOT; };
+		828148D3889931FDBDBFE444 /* MenuBarPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MenuBarPopoverView.swift"; path = "Sources/NoiceCancellerApp/MenuBarPopoverView.swift"; sourceTree = SOURCE_ROOT; };
+		6E1145DD496D4562677CED9B /* NoiceCancellerIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NoiceCancellerIntents.swift"; path = "Sources/NoiceCancellerApp/NoiceCancellerIntents.swift"; sourceTree = SOURCE_ROOT; };
+		28A7EF4E3F4C3F36F863E87F /* NoiceCancellerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NoiceCancellerApp.swift"; path = "Sources/NoiceCancellerApp/NoiceCancellerApp.swift"; sourceTree = SOURCE_ROOT; };
+		92061F016C8E4B76B0E2B2C6 /* NoiceCancellerControlsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NoiceCancellerControlsBundle.swift"; path = "Sources/NoiceCancellerControls/NoiceCancellerControlsBundle.swift"; sourceTree = SOURCE_ROOT; };
+		ABEF00EB8BAC9635E5B86FC4 /* NoiseCleanupControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NoiseCleanupControl.swift"; path = "Sources/NoiceCancellerControls/NoiseCleanupControl.swift"; sourceTree = SOURCE_ROOT; };
+		D71450F887CB6D1FBDF2E8C7 /* LowPowerControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LowPowerControl.swift"; path = "Sources/NoiceCancellerControls/LowPowerControl.swift"; sourceTree = SOURCE_ROOT; };
+		95AB0426FB70A3F4161CB5E9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "Sources/NoiceCancellerApp/Info.plist"; sourceTree = SOURCE_ROOT; };
+		7D43000837B51DA9081B5932 /* NoiceCancellerApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = "NoiceCancellerApp.entitlements"; path = "Sources/NoiceCancellerApp/NoiceCancellerApp.entitlements"; sourceTree = SOURCE_ROOT; };
+		2576EF0D74FFAC1DA976D2C2 /* ControlsInfo.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "ControlsInfo.plist"; path = "Sources/NoiceCancellerControls/Info.plist"; sourceTree = SOURCE_ROOT; };
+		76FA34E4A7578EBD02B15F76 /* NoiceCancellerControls.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = "NoiceCancellerControls.entitlements"; path = "Sources/NoiceCancellerControls/NoiceCancellerControls.entitlements"; sourceTree = SOURCE_ROOT; };
+		376F4B93F7CC09DA0C8D4927 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = "AppIcon.icns"; path = "../assets/AppIcon.icns"; sourceTree = SOURCE_ROOT; };
+		2323BB30B4CB117EC9B8DA97 /* libnoice_engine.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = "libnoice_engine.a"; path = "../target/release/libnoice_engine.a"; sourceTree = SOURCE_ROOT; };
+		1C8D0748589EE50CACB5CB21 /* NoiceCancellerApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NoiceCancellerApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B2D46BE38FE22A4104CEBBDB /* NoiceCancellerControls.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NoiceCancellerControls.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		34D3478C29895DF9571BBB18 /* CoreAudio.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreAudio.framework; path = System/Library/Frameworks/CoreAudio.framework; sourceTree = SDKROOT; };
+		5869D572F71695AE2773E000 /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
+		062D32B5997A3D6205553427 /* IOKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOKit.framework; path = System/Library/Frameworks/IOKit.framework; sourceTree = SDKROOT; };
+		25AC56754672FE8BA5A15E5F /* Carbon.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Carbon.framework; path = System/Library/Frameworks/Carbon.framework; sourceTree = SDKROOT; };
+		961B3DC34A21380A16669F62 /* AppKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppKit.framework; path = System/Library/Frameworks/AppKit.framework; sourceTree = SDKROOT; };
+		95E8FACE3759818A9670D90F /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		7CE04F08AA0F1905F42DA94F /* AppIntents.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppIntents.framework; path = System/Library/Frameworks/AppIntents.framework; sourceTree = SDKROOT; };
+		DB7DD1BC9CBCE297D5D27B45 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
+		6DB7B873E84B53FD8B735E21 /* ServiceManagement.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ServiceManagement.framework; path = System/Library/Frameworks/ServiceManagement.framework; sourceTree = SDKROOT; };
+		3798E83EDE0FBB4953E679CC /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		A092C6A6370FDB451F9146B2 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
+		6C379625C399A85BAAC6BF29 /* CoreFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreFoundation.framework; path = System/Library/Frameworks/CoreFoundation.framework; sourceTree = SDKROOT; };
+		6FC1FE5CD51390690839ABCC /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		1510FF457421C266EFD2E7CE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A7479F12A6E6C49895FEB0EC,
+				76EF3222893DC7F1F91B56A2,
+				54CC443465385DECE11130C5,
+				489DF25B1171DC569432B4EC,
+				17ABC8B7EF43C1EF8A909321,
+				54AD119CA54CBE2F20ECF61C,
+				CA565F7A5BD04C09ED375037,
+				6CDBFD1E2369C0246784767A,
+				2134674532CDDC79A968D790,
+				095972EC2F2341037A6E8E15,
+				EEEF2BA9C915463A365AB3F3,
+				F7CFE4F1EE8B78A6CD58085C,
+				206E88684914E38C1EC63FA9,
+				69740DF1E10720B0656DADB8,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		958BF4D8159C9E2058884A9C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				91BD16AA4560D0F1B1B197AD,
+				95E97E68494DE5BB896296E8,
+				BA606BF59D5109B420F78C8E,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		B12E2C6A612204367B8B4BCC = {
+			isa = PBXGroup;
+			children = (
+				185C22871963EE22412CBA7E /* NoiceCancellerApp */,
+				8B414097849DD0164D423CD3 /* NoiceCancellerControls */,
+				8BABFAA7F9967B63AF115AAB /* Frameworks */,
+				11FE17138A9B7533157890D8 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		185C22871963EE22412CBA7E /* NoiceCancellerApp */ = {
+			isa = PBXGroup;
+			children = (
+				ADDD84800FD29D9D51CE2F85,
+				363A40CBDAEC75FB15C84788,
+				9C0A300AFBBC6507305013DF,
+				B26C9114CC651C6944172CE0,
+				49B54FDCE4C9BB26356C7D96,
+				828148D3889931FDBDBFE444,
+				6E1145DD496D4562677CED9B,
+				28A7EF4E3F4C3F36F863E87F,
+				95AB0426FB70A3F4161CB5E9,
+				7D43000837B51DA9081B5932,
+				376F4B93F7CC09DA0C8D4927,
+			);
+			name = NoiceCancellerApp;
+			sourceTree = "<group>";
+		};
+		8B414097849DD0164D423CD3 /* NoiceCancellerControls */ = {
+			isa = PBXGroup;
+			children = (
+				92061F016C8E4B76B0E2B2C6,
+				ABEF00EB8BAC9635E5B86FC4,
+				D71450F887CB6D1FBDF2E8C7,
+				2576EF0D74FFAC1DA976D2C2,
+				76FA34E4A7578EBD02B15F76,
+			);
+			name = NoiceCancellerControls;
+			sourceTree = "<group>";
+		};
+		8BABFAA7F9967B63AF115AAB /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				2323BB30B4CB117EC9B8DA97,
+				34D3478C29895DF9571BBB18,
+				5869D572F71695AE2773E000,
+				062D32B5997A3D6205553427,
+				25AC56754672FE8BA5A15E5F,
+				961B3DC34A21380A16669F62,
+				95E8FACE3759818A9670D90F,
+				7CE04F08AA0F1905F42DA94F,
+				DB7DD1BC9CBCE297D5D27B45,
+				6DB7B873E84B53FD8B735E21,
+				3798E83EDE0FBB4953E679CC,
+				A092C6A6370FDB451F9146B2,
+				6C379625C399A85BAAC6BF29,
+				6FC1FE5CD51390690839ABCC,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		11FE17138A9B7533157890D8 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				1C8D0748589EE50CACB5CB21 /* NoiceCancellerApp.app */,
+				B2D46BE38FE22A4104CEBBDB /* NoiceCancellerControls.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		28B8386B3695838564AC07AE /* NoiceCancellerApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 23746EFE221170E24101FE05 /* Build configuration list for PBXNativeTarget "NoiceCancellerApp" */;
+			buildPhases = (
+				3B91EA954C69AA0F681F7B83 /* Sources */,
+				1510FF457421C266EFD2E7CE /* Frameworks */,
+				48788FDBAB4F70C431AC7EDB /* Resources */,
+				A6A25C9458D3EAC25E44850A /* Bundle Models */,
+				354DE1AFDDAA7FBB961D5290 /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0AE1C1A1693D1843A7E43843 /* PBXTargetDependency */,
+			);
+			name = NoiceCancellerApp;
+			productName = NoiceCancellerApp;
+			productReference = 1C8D0748589EE50CACB5CB21 /* NoiceCancellerApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+		7B5B169618C73EF2A7216F34 /* NoiceCancellerControls */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 021BB79EFE1FD1AD9046DD33 /* Build configuration list for PBXNativeTarget "NoiceCancellerControls" */;
+			buildPhases = (
+				BD111974500DCB6549483377 /* Sources */,
+				958BF4D8159C9E2058884A9C /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NoiceCancellerControls;
+			productName = NoiceCancellerControls;
+			productReference = B2D46BE38FE22A4104CEBBDB /* NoiceCancellerControls.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		98F54143AB4E86B28C3AFEE0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+			};
+			buildConfigurationList = B0D3B7D22269663DD77FCD84 /* Build configuration list for PBXProject "NoiceCanceller" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B12E2C6A612204367B8B4BCC;
+			productRefGroup = 11FE17138A9B7533157890D8 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				28B8386B3695838564AC07AE /* NoiceCancellerApp */,
+				7B5B169618C73EF2A7216F34 /* NoiceCancellerControls */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		48788FDBAB4F70C431AC7EDB /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3DDC8A1873994FB44CB7AD7F /* AppIcon.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A6A25C9458D3EAC25E44850A /* Bundle Models */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle Models";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "for f in \"${SRCROOT}/../models\"/DeepFilterNet3*.tar.gz; do\n  [ -f \"$f\" ] && cp \"$f\" \"${BUILT_PRODUCTS_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/\"\ndone\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3B91EA954C69AA0F681F7B83 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5FB1C205247FE774378685E2,
+				EB7155D48C230148417E3BB4,
+				C065F285D0BA4FE46BE4BEBE,
+				B7D8ED1579458177C9EAA7BF,
+				5395B2300E001FB2BB4FDE42,
+				20B8CA5A38543E77B668BC8A,
+				22C7DF4FB049A9E2CFB7E302,
+				26D6B362E5B4AABBB907867B,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BD111974500DCB6549483377 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F3A648331BF2E63B7590EA8F,
+				17FFB6BE1EE52CD15E3190CB,
+				289B3C0D764752C0427985C4,
+				A8ADE655836F027761E4DE8F,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		0AE1C1A1693D1843A7E43843 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7B5B169618C73EF2A7216F34 /* NoiceCancellerControls */;
+			targetProxy = 5ED87418B795E0BEAF19BDB2 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		EB6E5D967270059D7AFB70E6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ARCHS = arm64;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 6.0;
+				CODE_SIGN_STYLE = Automatic;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		E945B431F0654FF7B8A22491 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ARCHS = arm64;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 6.0;
+				CODE_SIGN_STYLE = Automatic;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		164D612A53160728F50DE8A7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_ENTITLEMENTS = "Sources/NoiceCancellerApp/NoiceCancellerApp.entitlements";
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = "Sources/NoiceCancellerApp/Info.plist";
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../target/release",
+				);
+				ARCHS = arm64;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.2.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lc++",
+					"-liconv",
+				);
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-I$(SRCROOT)/../crates/engine-ffi/include",
+					"-Xcc",
+					"-I$(SRCROOT)/../crates/engine-ffi/include",
+					"-Xcc",
+					"-fmodule-map-file=$(SRCROOT)/../crates/engine-ffi/include/module.modulemap",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.noicecanceller.app.native;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+		3807E0A279164237B7D51745 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_ENTITLEMENTS = "Sources/NoiceCancellerApp/NoiceCancellerApp.entitlements";
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = "Sources/NoiceCancellerApp/Info.plist";
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../target/release",
+				);
+				ARCHS = arm64;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.2.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lc++",
+					"-liconv",
+				);
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-I$(SRCROOT)/../crates/engine-ffi/include",
+					"-Xcc",
+					"-I$(SRCROOT)/../crates/engine-ffi/include",
+					"-Xcc",
+					"-fmodule-map-file=$(SRCROOT)/../crates/engine-ffi/include/module.modulemap",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.noicecanceller.app.native;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
+		CE0B315834E7803199C7B9F7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "Sources/NoiceCancellerControls/NoiceCancellerControls.entitlements";
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = "Sources/NoiceCancellerControls/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				ARCHS = arm64;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.noicecanceller.app.native.controls;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+		3127573D599DEBCF55F9A910 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "Sources/NoiceCancellerControls/NoiceCancellerControls.entitlements";
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = "Sources/NoiceCancellerControls/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				ARCHS = arm64;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.noicecanceller.app.native.controls;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B0D3B7D22269663DD77FCD84 /* Build configuration list for PBXProject "NoiceCanceller" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EB6E5D967270059D7AFB70E6 /* Debug */,
+				E945B431F0654FF7B8A22491 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		23746EFE221170E24101FE05 /* Build configuration list for PBXNativeTarget "NoiceCancellerApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				164D612A53160728F50DE8A7 /* Debug */,
+				3807E0A279164237B7D51745 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		021BB79EFE1FD1AD9046DD33 /* Build configuration list for PBXNativeTarget "NoiceCancellerControls" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CE0B315834E7803199C7B9F7 /* Debug */,
+				3127573D599DEBCF55F9A910 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+}

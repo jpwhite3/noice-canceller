@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import NoiceEngine
+import WidgetKit
 
 /// Safe `@MainActor` Observable wrapper around the Rust `libnoice_engine` C ABI.
 @MainActor
@@ -29,6 +30,8 @@ final class EngineBridge {
     @ObservationIgnored private var lastSharedSnapshot: SharedControlSnapshot?
     @ObservationIgnored let hud = HudOverlay()
 
+    static weak var shared: EngineBridge?
+
     init() {
         onBattery = SystemObservers.currentOnBattery()
         systemLowPower = SystemObservers.currentSystemLowPower()
@@ -47,10 +50,14 @@ final class EngineBridge {
             onHotkeyDown: { [weak self] in self?.handleHotkeyDown() },
             onHotkeyUp: { [weak self] in self?.handleHotkeyUp() },
             onWidgetToggleBypass: { [weak self] in self?.toggleBypass() },
-            onWidgetToggleLowPower: { [weak self] in self?.toggleLowPowerManual() }
+            onWidgetSetBypass: { [weak self] bypass in self?.setBypass(bypass, showHUD: true) },
+            onWidgetToggleLowPower: { [weak self] in self?.toggleLowPowerManual() },
+            onWidgetSetLowPower: { [weak self] on in self?.setLowPowerSetting(on ? .on : .off) },
+            onWidgetSetPreset: { [weak self] preset in self?.applyPreset(preset) }
         )
         obs.start()
         observers = obs
+        Self.shared = self
 
         healthTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tickHealth() }
@@ -100,7 +107,7 @@ final class EngineBridge {
         switch snapshot.status {
         case "driver_missing", "error": return "exclamationmark.triangle.fill"
         case "bypassed": return "waveform.slash"
-        case "active": return snapshot.lowPower ? "bolt.fill" : "waveform"
+        case "active": return snapshot.lowPower ? "waveform.low" : "waveform"
         default: return "waveform"
         }
     }
@@ -394,6 +401,9 @@ final class EngineBridge {
         if shared != lastSharedSnapshot {
             lastSharedSnapshot = shared
             shared.writeAtomically()
+            if #available(macOS 26.0, *) {
+                ControlCenter.shared.reloadAllControls()
+            }
         }
     }
 }

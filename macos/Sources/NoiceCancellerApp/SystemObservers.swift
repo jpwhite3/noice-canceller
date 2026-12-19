@@ -13,7 +13,10 @@ final class SystemObservers {
     private let onHotkeyDown: @MainActor () -> Void
     private let onHotkeyUp: @MainActor () -> Void
     private let onWidgetToggleBypass: @MainActor () -> Void
+    private let onWidgetSetBypass: @MainActor (_ bypass: Bool) -> Void
     private let onWidgetToggleLowPower: @MainActor () -> Void
+    private let onWidgetSetLowPower: @MainActor (_ enabled: Bool) -> Void
+    private let onWidgetSetPreset: @MainActor (_ preset: TuningPreset) -> Void
 
     private var powerRunLoopSource: CFRunLoopSource?
     private var virtualMicID: AudioObjectID = kAudioObjectUnknown
@@ -31,7 +34,10 @@ final class SystemObservers {
         onHotkeyDown: @escaping @MainActor () -> Void,
         onHotkeyUp: @escaping @MainActor () -> Void,
         onWidgetToggleBypass: @escaping @MainActor () -> Void,
-        onWidgetToggleLowPower: @escaping @MainActor () -> Void
+        onWidgetSetBypass: @escaping @MainActor (_ bypass: Bool) -> Void,
+        onWidgetToggleLowPower: @escaping @MainActor () -> Void,
+        onWidgetSetLowPower: @escaping @MainActor (_ enabled: Bool) -> Void,
+        onWidgetSetPreset: @escaping @MainActor (_ preset: TuningPreset) -> Void
     ) {
         self.onDevicesChanged = onDevicesChanged
         self.onPowerChanged = onPowerChanged
@@ -39,7 +45,10 @@ final class SystemObservers {
         self.onHotkeyDown = onHotkeyDown
         self.onHotkeyUp = onHotkeyUp
         self.onWidgetToggleBypass = onWidgetToggleBypass
+        self.onWidgetSetBypass = onWidgetSetBypass
         self.onWidgetToggleLowPower = onWidgetToggleLowPower
+        self.onWidgetSetLowPower = onWidgetSetLowPower
+        self.onWidgetSetPreset = onWidgetSetPreset
     }
 
     func start() {
@@ -293,31 +302,62 @@ final class SystemObservers {
         let center = CFNotificationCenterGetDarwinNotifyCenter()
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
 
-        CFNotificationCenterAddObserver(
-            center,
-            selfPtr,
-            { _, observer, _, _, _ in
-                guard let observer else { return }
-                let me = Unmanaged<SystemObservers>.fromOpaque(observer).takeUnretainedValue()
-                Task { @MainActor in me.onWidgetToggleBypass() }
-            },
-            SharedIPC.cmdToggleBypassNotification as CFString,
-            nil,
-            .deliverImmediately
-        )
+        func observe(_ name: String, _ callback: CFNotificationCallback) {
+            CFNotificationCenterAddObserver(
+                center,
+                selfPtr,
+                callback,
+                name as CFString,
+                nil,
+                .deliverImmediately
+            )
+        }
 
-        CFNotificationCenterAddObserver(
-            center,
-            selfPtr,
-            { _, observer, _, _, _ in
-                guard let observer else { return }
-                let me = Unmanaged<SystemObservers>.fromOpaque(observer).takeUnretainedValue()
-                Task { @MainActor in me.onWidgetToggleLowPower() }
-            },
-            SharedIPC.cmdToggleLowPowerNotification as CFString,
-            nil,
-            .deliverImmediately
-        )
+        observe(SharedIPC.cmdToggleBypassNotification) { _, observer, _, _, _ in
+            guard let observer else { return }
+            let me = Unmanaged<SystemObservers>.fromOpaque(observer).takeUnretainedValue()
+            Task { @MainActor in me.onWidgetToggleBypass() }
+        }
+        observe(SharedIPC.cmdSetBypassOnNotification) { _, observer, _, _, _ in
+            guard let observer else { return }
+            let me = Unmanaged<SystemObservers>.fromOpaque(observer).takeUnretainedValue()
+            Task { @MainActor in me.onWidgetSetBypass(true) }
+        }
+        observe(SharedIPC.cmdSetBypassOffNotification) { _, observer, _, _, _ in
+            guard let observer else { return }
+            let me = Unmanaged<SystemObservers>.fromOpaque(observer).takeUnretainedValue()
+            Task { @MainActor in me.onWidgetSetBypass(false) }
+        }
+        observe(SharedIPC.cmdToggleLowPowerNotification) { _, observer, _, _, _ in
+            guard let observer else { return }
+            let me = Unmanaged<SystemObservers>.fromOpaque(observer).takeUnretainedValue()
+            Task { @MainActor in me.onWidgetToggleLowPower() }
+        }
+        observe(SharedIPC.cmdSetLowPowerOnNotification) { _, observer, _, _, _ in
+            guard let observer else { return }
+            let me = Unmanaged<SystemObservers>.fromOpaque(observer).takeUnretainedValue()
+            Task { @MainActor in me.onWidgetSetLowPower(true) }
+        }
+        observe(SharedIPC.cmdSetLowPowerOffNotification) { _, observer, _, _, _ in
+            guard let observer else { return }
+            let me = Unmanaged<SystemObservers>.fromOpaque(observer).takeUnretainedValue()
+            Task { @MainActor in me.onWidgetSetLowPower(false) }
+        }
+        observe(SharedIPC.cmdPresetNaturalNotification) { _, observer, _, _, _ in
+            guard let observer else { return }
+            let me = Unmanaged<SystemObservers>.fromOpaque(observer).takeUnretainedValue()
+            Task { @MainActor in me.onWidgetSetPreset(.natural) }
+        }
+        observe(SharedIPC.cmdPresetBalancedNotification) { _, observer, _, _, _ in
+            guard let observer else { return }
+            let me = Unmanaged<SystemObservers>.fromOpaque(observer).takeUnretainedValue()
+            Task { @MainActor in me.onWidgetSetPreset(.balanced) }
+        }
+        observe(SharedIPC.cmdPresetStudioNotification) { _, observer, _, _, _ in
+            guard let observer else { return }
+            let me = Unmanaged<SystemObservers>.fromOpaque(observer).takeUnretainedValue()
+            Task { @MainActor in me.onWidgetSetPreset(.studio) }
+        }
     }
 
     // MARK: - Native Launch at Login (`SMAppService.mainApp`)

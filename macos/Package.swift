@@ -19,6 +19,7 @@ let package = Package(
         .executableTarget(
             name: "NoiceCancellerApp",
             path: "Sources/NoiceCancellerApp",
+            exclude: ["Info.plist", "NoiceCancellerApp.entitlements"],
             swiftSettings: [
                 .unsafeFlags([
                     "-I\(ffiInclude)",
@@ -37,6 +38,8 @@ let package = Package(
                 .linkedFramework("Carbon"),
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
+                .linkedFramework("AppIntents"),
+                .linkedFramework("WidgetKit"),
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("Security"),
                 .linkedFramework("SystemConfiguration"),

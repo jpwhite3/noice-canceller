@@ -5,3 +5,4 @@ driver-macos/build/
 .DS_Store
 models/*.tar.gz
 macos/.build/
+macos/build/

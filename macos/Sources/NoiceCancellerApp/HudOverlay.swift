@@ -26,7 +26,7 @@ enum HudNotice: Equatable {
         switch self {
         case .noiseCleanupOn, .fullQualityOn, .fullQualityAutoAC: return "waveform"
         case .bypassed, .rawAB: return "waveform.slash"
-        case .lowPowerOn, .lowPowerAutoBattery: return "bolt.fill"
+        case .lowPowerOn, .lowPowerAutoBattery: return "waveform.low"
         }
     }
 

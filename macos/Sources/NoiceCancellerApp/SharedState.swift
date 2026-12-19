@@ -8,7 +8,14 @@ enum SharedIPC {
 
     static let stateChangedNotification = "com.noicecanceller.stateChanged"
     static let cmdToggleBypassNotification = "com.noicecanceller.cmd.toggleBypass"
+    static let cmdSetBypassOnNotification = "com.noicecanceller.cmd.setBypassOn"
+    static let cmdSetBypassOffNotification = "com.noicecanceller.cmd.setBypassOff"
     static let cmdToggleLowPowerNotification = "com.noicecanceller.cmd.toggleLowPower"
+    static let cmdSetLowPowerOnNotification = "com.noicecanceller.cmd.setLowPowerOn"
+    static let cmdSetLowPowerOffNotification = "com.noicecanceller.cmd.setLowPowerOff"
+    static let cmdPresetNaturalNotification = "com.noicecanceller.cmd.preset.natural"
+    static let cmdPresetBalancedNotification = "com.noicecanceller.cmd.preset.balanced"
+    static let cmdPresetStudioNotification = "com.noicecanceller.cmd.preset.studio"
 
     static var sharedStateURL: URL {
         if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
@@ -29,6 +36,34 @@ struct SharedControlSnapshot: Codable, Equatable, Sendable {
     var inUse: Bool
     var presetName: String
     var updatedAt: TimeInterval
+
+    static let empty = SharedControlSnapshot(
+        status: "driver_missing",
+        bypass: false,
+        lowPower: false,
+        inUse: false,
+        presetName: "Balanced",
+        updatedAt: 0
+    )
+
+    static func read() -> SharedControlSnapshot {
+        guard let data = try? Data(contentsOf: SharedIPC.sharedStateURL),
+              let snap = try? JSONDecoder().decode(SharedControlSnapshot.self, from: data)
+        else {
+            return .empty
+        }
+        return snap
+    }
+
+    static func postCommand(_ name: String) {
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(name as CFString),
+            nil,
+            nil,
+            true
+        )
+    }
 
     func writeAtomically() {
         let url = SharedIPC.sharedStateURL
