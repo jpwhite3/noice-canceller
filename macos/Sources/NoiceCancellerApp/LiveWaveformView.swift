@@ -13,54 +13,62 @@ struct LiveWaveformView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let barCount = 28
 
+    private var hasSuppression: Bool {
+        isActive && meters.suppressionDB >= 2.0
+    }
+
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        VStack(spacing: 6) {
             TimelineView(.animation(minimumInterval: reduceMotion ? 0.2 : 1.0 / 30.0)) { timeline in
                 let t = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
                 Canvas { context, size in
                     drawBars(in: &context, size: size, time: t)
                 }
             }
-            .frame(height: 54)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(.quaternary.opacity(0.45))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(
-                        isHoldingAB ? Color.orange.opacity(0.75) : Color.primary.opacity(0.08),
-                        lineWidth: 1
-                    )
-            )
+            .frame(height: 50)
 
-            // Live suppression readout pill or hold hint.
-            HStack(spacing: 4) {
-                if isHoldingAB {
-                    Text("RAW A/B")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.orange)
-                } else if isActive && meters.suppressionDB >= 2.0 {
+            // Separate stable slots for hint/status (left) and dB readout (right) — zero overlap or flicker.
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    Image(systemName: isHoldingAB ? "waveform.slash" : "hand.tap")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(isHoldingAB ? "RAW A/B PREVIEW" : "Hold for Raw A/B")
+                        .font(.system(size: 10, weight: isHoldingAB ? .semibold : .medium))
+                }
+                .foregroundStyle(isHoldingAB ? Color.orange : Color.secondary.opacity(0.75))
+
+                Spacer()
+
+                HStack(spacing: 3) {
                     Image(systemName: "arrow.down.right")
                         .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(tint)
-                    Text("−\(Int(meters.suppressionDB.rounded())) dB")
+                    Text(hasSuppression ? "−\(Int(meters.suppressionDB.rounded())) dB" : "0 dB")
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(tint)
-                } else {
-                    Text("Hold for Raw A/B")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary.opacity(0.75))
+                        .monospacedDigit()
                 }
+                .foregroundStyle(hasSuppression ? tint : Color.secondary.opacity(0.5))
+                .opacity(hasSuppression ? 1.0 : 0.45)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(.ultraThinMaterial, in: Capsule())
+                .animation(.easeInOut(duration: 0.18), value: hasSuppression)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(.ultraThinMaterial, in: Capsule())
-            .padding(8)
         }
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(.quaternary.opacity(0.45))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    isHoldingAB ? Color.orange.opacity(0.75) : Color.primary.opacity(0.08),
+                    lineWidth: 1
+                )
+        )
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -86,7 +94,7 @@ struct LiveWaveformView: View {
         let outLevel = dbToNorm(meters.outputRMSDB)
         let spacing = size.width / CGFloat(barCount)
         let barW = max(2.5, spacing * 0.48)
-        let midY = size.height * 0.56
+        let midY = size.height * 0.5
 
         for i in 0..<barCount {
             let normIdx = Double(i) / Double(barCount - 1)
@@ -94,8 +102,8 @@ struct LiveWaveformView: View {
             let ripple = 0.72 + 0.28 * sin(time * 4.2 + Double(i) * 0.55)
             let noiseRipple = 0.68 + 0.32 * cos(time * 3.1 + Double(i) * 0.85)
 
-            let rawH = max(4.0, (inLevel * 0.92 * bell * noiseRipple) * size.height * 0.82)
-            let cleanH = max(3.0, (outLevel * bell * ripple) * size.height * 0.82)
+            let rawH = max(4.0, (inLevel * 0.92 * bell * noiseRipple) * size.height * 0.88)
+            let cleanH = max(3.0, (outLevel * bell * ripple) * size.height * 0.88)
             let x = CGFloat(i) * spacing + (spacing - barW) * 0.5
 
             // Translucent raw-input ghost bar (reveals background noise removed).
