@@ -7,7 +7,7 @@ pub mod tray;
 pub mod ui;
 pub mod widgets;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use audio_engine::branding;
 use eframe::egui;
@@ -15,10 +15,12 @@ use eframe::egui;
 use crate::controller::AppController;
 use crate::hotkey::BypassHotkey;
 use crate::profiles::ProfileStore;
-use crate::tray::{TrayEvent, TrayHandle};
+use crate::tray::{popover_origin_at_cursor, TrayEvent, TrayHandle};
 
 const VISIBLE_POLL_INTERVAL: Duration = Duration::from_millis(16);
 const HIDDEN_POLL_INTERVAL: Duration = Duration::from_millis(120);
+const AUTO_HIDE_GRACE: Duration = Duration::from_millis(250);
+const REOPEN_SUPPRESS_WINDOW: Duration = Duration::from_millis(250);
 
 struct NoiceCancellerApp {
     controller: AppController,
@@ -30,6 +32,8 @@ struct NoiceCancellerApp {
     hotkey_init_attempted: bool,
     hotkey_error: Option<String>,
     window_visible: bool,
+    opened_at: Option<Instant>,
+    last_auto_hide: Option<Instant>,
     quitting: bool,
 }
 
@@ -46,9 +50,27 @@ impl NoiceCancellerApp {
             bypass_hotkey: None,
             hotkey_init_attempted: false,
             hotkey_error: None,
-            window_visible: true,
+            window_visible: false,
+            opened_at: None,
+            last_auto_hide: None,
             quitting: false,
         }
+    }
+
+    fn show_popover(&mut self, ctx: &egui::Context) {
+        if let Some((x, y)) = popover_origin_at_cursor(ui::WINDOW_WIDTH) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+        }
+        self.window_visible = true;
+        self.opened_at = Some(Instant::now());
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    fn hide_popover(&mut self, ctx: &egui::Context) {
+        self.window_visible = false;
+        self.opened_at = None;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
     }
 
     fn ensure_hotkey(&mut self) {
@@ -62,7 +84,7 @@ impl NoiceCancellerApp {
         }
     }
 
-    fn ensure_tray(&mut self) {
+    fn ensure_tray(&mut self, ctx: &egui::Context) {
         if self.tray_init_attempted {
             return;
         }
@@ -71,7 +93,7 @@ impl NoiceCancellerApp {
             Ok(handle) => self.tray = Some(handle),
             Err(err) => {
                 self.tray_error = Some(err);
-                self.window_visible = true;
+                self.show_popover(ctx);
             }
         }
     }
@@ -84,15 +106,23 @@ impl NoiceCancellerApp {
         for event in events {
             match event {
                 TrayEvent::ToggleWindow => {
-                    self.window_visible = !self.window_visible;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(self.window_visible));
                     if self.window_visible {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                        self.hide_popover(ctx);
+                    } else if self
+                        .last_auto_hide
+                        .is_some_and(|t| t.elapsed() < REOPEN_SUPPRESS_WINDOW)
+                    {
+                        // Clicking the tray icon to dismiss blurred the popover moments ago;
+                        // don't immediately pop it back open.
+                        self.last_auto_hide = None;
+                    } else {
+                        self.show_popover(ctx);
                     }
                 }
                 TrayEvent::ToggleBypass => {
                     let next_bypass = !self.controller.current_params().bypass;
                     self.controller.set_bypass(next_bypass);
+                    self.ui_state.trigger_hotkey_pulse();
                 }
                 TrayEvent::Quit => {
                     self.quitting = true;
@@ -107,7 +137,7 @@ impl NoiceCancellerApp {
 impl eframe::App for NoiceCancellerApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // On macOS, tray-icon and global-hotkey must initialize on the main thread after startup.
-        self.ensure_tray();
+        self.ensure_tray(ctx);
         self.ensure_hotkey();
 
         self.controller.tick();
@@ -129,11 +159,25 @@ impl eframe::App for NoiceCancellerApp {
 
         if ctx.input(|i| i.viewport().close_requested()) {
             if !self.quitting && self.tray.is_some() {
-                self.window_visible = false;
+                self.hide_popover(ctx);
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             } else {
                 self.controller.flush_save();
+            }
+        }
+
+        // Popover UX: close on Escape or when clicking outside once focus settles.
+        if self.window_visible && self.tray.is_some() && !self.quitting {
+            let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            if esc_pressed {
+                self.hide_popover(ctx);
+            } else if self
+                .opened_at
+                .is_some_and(|opened| opened.elapsed() >= AUTO_HIDE_GRACE)
+                && ctx.input(|i| i.viewport().focused == Some(false))
+            {
+                self.last_auto_hide = Some(Instant::now());
+                self.hide_popover(ctx);
             }
         }
 
@@ -148,6 +192,8 @@ impl eframe::App for NoiceCancellerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let panel_frame = egui::Frame::central_panel(&ui.ctx().global_style())
             .fill(widgets::CANVAS)
+            .stroke(egui::Stroke::new(1.0, widgets::HAIRLINE))
+            .corner_radius(egui::CornerRadius::same(12))
             .inner_margin(egui::Margin::symmetric(14, 12));
 
         egui::CentralPanel::default()
@@ -177,6 +223,10 @@ impl eframe::App for NoiceCancellerApp {
             });
     }
 
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
     fn on_exit(&mut self) {
         self.controller.flush_save();
     }
@@ -188,11 +238,13 @@ fn main() -> eframe::Result<()> {
         .with_title(branding::APP_NAME)
         .with_app_id(branding::APP_BUNDLE_ID)
         .with_inner_size([ui::WINDOW_WIDTH, ui::WINDOW_HEIGHT])
+        .with_decorations(false)
+        .with_transparent(true)
         .with_resizable(false)
         .with_minimize_button(false)
         .with_maximize_button(false)
         .with_always_on_top()
-        .with_visible(true);
+        .with_visible(false);
 
     let options = eframe::NativeOptions {
         viewport,

@@ -10,6 +10,107 @@ use crate::hotkey::BYPASS_SHORTCUT_LABEL;
 /// Width and height of the procedurally generated Retina menu-bar status icon (px @2x).
 pub const ICON_SIZE: u32 = 44;
 
+/// Screen rectangle in global AppKit logical coordinates (origin bottom-left of primary).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl ScreenRect {
+    fn contains(self, px: f64, py: f64) -> bool {
+        px >= self.x && px < self.x + self.width && py >= self.y && py < self.y + self.height
+    }
+}
+
+/// Computes the top-left popover origin in `winit`/`egui` logical coordinates
+/// (origin top-left of the primary display), anchored under `(click_x, click_y)`
+/// on whichever display contains the click.
+pub fn compute_popover_origin_winit(
+    click_x: f64,
+    click_y: f64,
+    primary_height: f64,
+    screens: &[(ScreenRect, ScreenRect)],
+    popover_width: f64,
+) -> (f32, f32) {
+    const EDGE_MARGIN: f64 = 8.0;
+    const MENU_BAR_GAP: f64 = 6.0;
+
+    let chosen = screens
+        .iter()
+        .find(|(frame, _)| frame.contains(click_x, click_y))
+        .or_else(|| screens.first());
+
+    let (x_appkit, top_y_appkit) = match chosen {
+        Some((frame, visible)) => {
+            let min_x = frame.x + EDGE_MARGIN;
+            let max_x = (frame.x + frame.width - popover_width - EDGE_MARGIN).max(min_x);
+            let x = (click_x - popover_width * 0.5).clamp(min_x, max_x);
+            // Place just below the menu bar on the clicked display.
+            let top_y = (visible.y + visible.height) - MENU_BAR_GAP;
+            (x, top_y)
+        }
+        None => (click_x - popover_width * 0.5, click_y - MENU_BAR_GAP),
+    };
+
+    let y_winit = primary_height - top_y_appkit;
+    (x_appkit as f32, y_winit as f32)
+}
+
+/// Computes the popover origin anchored beneath the current cursor position on macOS.
+///
+/// Returns `None` on non-macOS platforms or if AppKit screen metadata is unavailable.
+#[cfg(target_os = "macos")]
+pub fn popover_origin_at_cursor(popover_width: f32) -> Option<(f32, f32)> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSEvent, NSScreen};
+
+    let mtm = MainThreadMarker::new()?;
+    let screens_arr = NSScreen::screens(mtm);
+    if screens_arr.is_empty() {
+        return None;
+    }
+
+    let first = screens_arr.objectAtIndex(0);
+    let primary_height = first.frame().size.height;
+
+    let mut rects = Vec::with_capacity(screens_arr.count());
+    for screen in screens_arr.iter() {
+        let f = screen.frame();
+        let v = screen.visibleFrame();
+        rects.push((
+            ScreenRect {
+                x: f.origin.x,
+                y: f.origin.y,
+                width: f.size.width,
+                height: f.size.height,
+            },
+            ScreenRect {
+                x: v.origin.x,
+                y: v.origin.y,
+                width: v.size.width,
+                height: v.size.height,
+            },
+        ));
+    }
+
+    let loc = NSEvent::mouseLocation();
+    Some(compute_popover_origin_winit(
+        loc.x,
+        loc.y,
+        primary_height,
+        &rects,
+        popover_width as f64,
+    ))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn popover_origin_at_cursor(_popover_width: f32) -> Option<(f32, f32)> {
+    None
+}
+
 /// High-level events emitted by the menu-bar icon and its context menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayEvent {
@@ -321,5 +422,70 @@ mod tests {
             bypass_menu_text(&AppStatus::Bypassed),
             format!("Resume Noise Cleanup ({BYPASS_SHORTCUT_LABEL})")
         );
+    }
+
+    #[test]
+    fn compute_popover_origin_handles_three_display_layout() {
+        let primary = (
+            ScreenRect {
+                x: 0.0,
+                y: 0.0,
+                width: 1920.0,
+                height: 1080.0,
+            },
+            ScreenRect {
+                x: 0.0,
+                y: 0.0,
+                width: 1920.0,
+                height: 1055.0,
+            },
+        );
+        // Taller 2560x1440 display to the right (top sits 360 pt above primary top).
+        let right = (
+            ScreenRect {
+                x: 1920.0,
+                y: 0.0,
+                width: 2560.0,
+                height: 1440.0,
+            },
+            ScreenRect {
+                x: 1920.0,
+                y: 0.0,
+                width: 2560.0,
+                height: 1415.0,
+            },
+        );
+        // Left display offset upward by 100 pt.
+        let left = (
+            ScreenRect {
+                x: -1440.0,
+                y: 100.0,
+                width: 1440.0,
+                height: 900.0,
+            },
+            ScreenRect {
+                x: -1440.0,
+                y: 100.0,
+                width: 1440.0,
+                height: 875.0,
+            },
+        );
+        let screens = [primary, right, left];
+        let w = 360.0;
+
+        // Primary screen near right edge clamps cleanly with 8 pt margin.
+        let (px, py) = compute_popover_origin_winit(1880.0, 1068.0, 1080.0, &screens, w);
+        assert_eq!(px, 1552.0);
+        assert_eq!(py, 31.0); // 1080 - (1055 - 6)
+
+        // Right 2K screen centers under click with negative winit Y above primary top.
+        let (rx, ry) = compute_popover_origin_winit(3200.0, 1428.0, 1080.0, &screens, w);
+        assert_eq!(rx, 3020.0);
+        assert_eq!(ry, -329.0); // 1080 - (1415 - 6)
+
+        // Left screen clamps cleanly near left edge.
+        let (lx, ly) = compute_popover_origin_winit(-1420.0, 988.0, 1080.0, &screens, w);
+        assert_eq!(lx, -1432.0);
+        assert_eq!(ly, 111.0); // 1080 - (975 - 6)
     }
 }
