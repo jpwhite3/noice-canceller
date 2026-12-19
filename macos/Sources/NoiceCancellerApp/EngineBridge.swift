@@ -59,7 +59,8 @@ final class EngineBridge {
     var showRoutingTip: Bool = true
 
     @ObservationIgnored private var handleBox: EngineHandleBox?
-    @ObservationIgnored private let engineQueue = DispatchQueue(label: "com.noicecanceller.engine", qos: .userInitiated)
+    // Match Rust DSP worker thread QoS (`.default`) to avoid priority-inversion warnings when joining on restart/stop.
+    @ObservationIgnored private let engineQueue = DispatchQueue(label: "com.noicecanceller.engine", qos: .default)
     @ObservationIgnored private var observers: SystemObservers?
     @ObservationIgnored private var healthTimer: Timer?
     @ObservationIgnored private var meterTimer: Timer?
