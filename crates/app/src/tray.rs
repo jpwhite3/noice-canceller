@@ -1,7 +1,8 @@
 //! System tray / menu-bar icon integration built on `tray-icon`.
 
 use audio_engine::branding;
-use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::accelerator::{Accelerator, Code, Modifiers};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::controller::AppStatus;
@@ -25,6 +26,15 @@ impl ScreenRect {
     }
 }
 
+/// Popover placement in `winit` coordinates plus the arrow chevron X offset inside the popover.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PopoverAnchor {
+    pub x: f32,
+    pub y: f32,
+    pub arrow_x: f32,
+    pub max_height: f32,
+}
+
 /// Computes the top-left popover origin in `winit`/`egui` logical coordinates
 /// (origin top-left of the primary display), anchored under `(click_x, click_y)`
 /// on whichever display contains the click.
@@ -35,35 +45,59 @@ pub fn compute_popover_origin_winit(
     screens: &[(ScreenRect, ScreenRect)],
     popover_width: f64,
 ) -> (f32, f32) {
+    let anchor =
+        compute_popover_anchor_winit(click_x, click_y, primary_height, screens, popover_width);
+    (anchor.x, anchor.y)
+}
+
+/// Computes popover position, arrow chevron offset, and max usable screen height.
+pub fn compute_popover_anchor_winit(
+    click_x: f64,
+    click_y: f64,
+    primary_height: f64,
+    screens: &[(ScreenRect, ScreenRect)],
+    popover_width: f64,
+) -> PopoverAnchor {
     const EDGE_MARGIN: f64 = 8.0;
     const MENU_BAR_GAP: f64 = 6.0;
+    const ARROW_EDGE_PAD: f64 = 20.0;
 
     let chosen = screens
         .iter()
         .find(|(frame, _)| frame.contains(click_x, click_y))
         .or_else(|| screens.first());
 
-    let (x_appkit, top_y_appkit) = match chosen {
+    let (x_appkit, top_y_appkit, max_h) = match chosen {
         Some((frame, visible)) => {
             let min_x = frame.x + EDGE_MARGIN;
             let max_x = (frame.x + frame.width - popover_width - EDGE_MARGIN).max(min_x);
             let x = (click_x - popover_width * 0.5).clamp(min_x, max_x);
             // Place just below the menu bar on the clicked display.
             let top_y = (visible.y + visible.height) - MENU_BAR_GAP;
-            (x, top_y)
+            let max_h = (visible.height - MENU_BAR_GAP - EDGE_MARGIN).max(260.0);
+            (x, top_y, max_h)
         }
-        None => (click_x - popover_width * 0.5, click_y - MENU_BAR_GAP),
+        None => (click_x - popover_width * 0.5, click_y - MENU_BAR_GAP, 720.0),
     };
 
+    let arrow_x = (click_x - x_appkit).clamp(
+        ARROW_EDGE_PAD,
+        (popover_width - ARROW_EDGE_PAD).max(ARROW_EDGE_PAD),
+    );
     let y_winit = primary_height - top_y_appkit;
-    (x_appkit as f32, y_winit as f32)
+    PopoverAnchor {
+        x: x_appkit as f32,
+        y: y_winit as f32,
+        arrow_x: arrow_x as f32,
+        max_height: max_h as f32,
+    }
 }
 
-/// Computes the popover origin anchored beneath the current cursor position on macOS.
+/// Computes the popover anchor beneath the current cursor position on macOS.
 ///
 /// Returns `None` on non-macOS platforms or if AppKit screen metadata is unavailable.
 #[cfg(target_os = "macos")]
-pub fn popover_origin_at_cursor(popover_width: f32) -> Option<(f32, f32)> {
+pub fn popover_anchor_at_cursor(popover_width: f32) -> Option<PopoverAnchor> {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSEvent, NSScreen};
 
@@ -97,7 +131,7 @@ pub fn popover_origin_at_cursor(popover_width: f32) -> Option<(f32, f32)> {
     }
 
     let loc = NSEvent::mouseLocation();
-    Some(compute_popover_origin_winit(
+    Some(compute_popover_anchor_winit(
         loc.x,
         loc.y,
         primary_height,
@@ -107,8 +141,13 @@ pub fn popover_origin_at_cursor(popover_width: f32) -> Option<(f32, f32)> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn popover_origin_at_cursor(_popover_width: f32) -> Option<(f32, f32)> {
+pub fn popover_anchor_at_cursor(_popover_width: f32) -> Option<PopoverAnchor> {
     None
+}
+
+/// Computes the popover origin anchored beneath the current cursor position.
+pub fn popover_origin_at_cursor(popover_width: f32) -> Option<(f32, f32)> {
+    popover_anchor_at_cursor(popover_width).map(|a| (a.x, a.y))
 }
 
 /// High-level events emitted by the menu-bar icon and its context menu.
@@ -116,7 +155,17 @@ pub fn popover_origin_at_cursor(_popover_width: f32) -> Option<(f32, f32)> {
 pub enum TrayEvent {
     ToggleWindow,
     ToggleBypass,
+    ToggleLowPower,
     Quit,
+}
+
+/// Visual glyph silhouette so status never depends on color alone (colorblind-safe).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayGlyph {
+    Waveform,
+    WaveformLowPower,
+    WaveformSlashed,
+    Alert,
 }
 
 /// Manages the native menu-bar icon, context menu, and status tinting.
@@ -128,9 +177,13 @@ pub struct TrayHandle {
     toggle_window_id: MenuId,
     bypass_item: MenuItem,
     toggle_bypass_id: MenuId,
+    low_power_item: CheckMenuItem,
+    toggle_low_power_id: MenuId,
     quit_id: MenuId,
     last_status: AppStatus,
     last_low_power: bool,
+    last_on_battery: bool,
+    last_is_auto: bool,
 }
 
 impl TrayHandle {
@@ -138,26 +191,53 @@ impl TrayHandle {
     ///
     /// On macOS this must be called on the main thread after the AppKit event
     /// loop has started running.
-    pub fn new(status: AppStatus, low_power: bool) -> Result<Self, String> {
+    pub fn new(
+        status: AppStatus,
+        low_power: bool,
+        on_battery: bool,
+        is_auto: bool,
+    ) -> Result<Self, String> {
         let menu = Menu::new();
 
         let status_item = MenuItem::new(status_menu_text(&status, low_power), false, None);
+        let version_item = MenuItem::new(
+            format!("v{} ({})", env!("CARGO_PKG_VERSION"), env!("BUILD_NUMBER")),
+            false,
+            None,
+        );
         let toggle_window_item = MenuItem::new("Show / Hide Panel", true, None);
-        let bypass_item = MenuItem::new(bypass_menu_text(&status), true, None);
-        let quit_item = MenuItem::new(format!("Quit {}", branding::APP_NAME), true, None);
+        let bypass_enabled = matches!(status, AppStatus::Active | AppStatus::Bypassed);
+        let bypass_item = MenuItem::new(bypass_menu_text(&status), bypass_enabled, None);
+        let low_power_item = CheckMenuItem::new(
+            low_power_menu_text(on_battery, is_auto),
+            true,
+            low_power,
+            None,
+        );
+        let quit_accel = quit_accelerator();
+        let quit_item = MenuItem::new(
+            format!("Quit {}", branding::APP_NAME),
+            true,
+            Some(quit_accel),
+        );
 
         let toggle_window_id = toggle_window_item.id().clone();
         let toggle_bypass_id = bypass_item.id().clone();
+        let toggle_low_power_id = low_power_item.id().clone();
         let quit_id = quit_item.id().clone();
 
         menu.append(&status_item)
             .map_err(|err| format!("failed to append tray status item: {err}"))?;
+        menu.append(&version_item)
+            .map_err(|err| format!("failed to append tray version item: {err}"))?;
         menu.append(&PredefinedMenuItem::separator())
             .map_err(|err| format!("failed to append tray separator: {err}"))?;
         menu.append(&toggle_window_item)
             .map_err(|err| format!("failed to append toggle window item: {err}"))?;
         menu.append(&bypass_item)
             .map_err(|err| format!("failed to append bypass item: {err}"))?;
+        menu.append(&low_power_item)
+            .map_err(|err| format!("failed to append low power item: {err}"))?;
         menu.append(&PredefinedMenuItem::separator())
             .map_err(|err| format!("failed to append tray separator: {err}"))?;
         menu.append(&quit_item)
@@ -186,15 +266,29 @@ impl TrayHandle {
             toggle_window_id,
             bypass_item,
             toggle_bypass_id,
+            low_power_item,
+            toggle_low_power_id,
             quit_id,
             last_status: status,
             last_low_power: low_power,
+            last_on_battery: on_battery,
+            last_is_auto: is_auto,
         })
     }
 
-    /// Updates the icon tint, tooltip, and menu labels when `status` or `low_power` changes.
-    pub fn update_status(&mut self, status: AppStatus, low_power: bool) {
-        if status == self.last_status && low_power == self.last_low_power {
+    /// Updates the icon glyph/tint, tooltip, and menu labels when status changes.
+    pub fn update_status(
+        &mut self,
+        status: AppStatus,
+        low_power: bool,
+        on_battery: bool,
+        is_auto: bool,
+    ) {
+        if status == self.last_status
+            && low_power == self.last_low_power
+            && on_battery == self.last_on_battery
+            && is_auto == self.last_is_auto
+        {
             return;
         }
         if let Ok(icon) = build_status_icon(&status, low_power) {
@@ -205,9 +299,16 @@ impl TrayHandle {
             .set_tooltip(Some(status_tooltip(&status, low_power)));
         self.status_item
             .set_text(status_menu_text(&status, low_power));
+        let bypass_enabled = matches!(status, AppStatus::Active | AppStatus::Bypassed);
+        self.bypass_item.set_enabled(bypass_enabled);
         self.bypass_item.set_text(bypass_menu_text(&status));
+        self.low_power_item.set_checked(low_power);
+        self.low_power_item
+            .set_text(low_power_menu_text(on_battery, is_auto));
         self.last_status = status;
         self.last_low_power = low_power;
+        self.last_on_battery = on_battery;
+        self.last_is_auto = is_auto;
     }
 
     /// Drains all pending tray icon and menu events.
@@ -245,6 +346,8 @@ impl TrayHandle {
                 events.push(TrayEvent::ToggleWindow);
             } else if menu_event.id == self.toggle_bypass_id {
                 events.push(TrayEvent::ToggleBypass);
+            } else if menu_event.id == self.toggle_low_power_id {
+                events.push(TrayEvent::ToggleLowPower);
             } else if menu_event.id == self.quit_id {
                 events.push(TrayEvent::Quit);
             }
@@ -324,20 +427,56 @@ fn status_icon_rgb(status: &AppStatus, low_power: bool) -> [u8; 3] {
     }
 }
 
+fn quit_accelerator() -> Accelerator {
+    #[cfg(target_os = "macos")]
+    let mods = Modifiers::META;
+    #[cfg(not(target_os = "macos"))]
+    let mods = Modifiers::CONTROL;
+    Accelerator::new(mods, Code::KeyQ)
+}
+
+fn low_power_menu_text(on_battery: bool, is_auto: bool) -> &'static str {
+    if is_auto && on_battery {
+        "Low Power Mode (Battery)"
+    } else if is_auto {
+        "Low Power Mode (Auto)"
+    } else {
+        "Low Power Mode"
+    }
+}
+
+fn status_icon_glyph(status: &AppStatus, low_power: bool) -> TrayGlyph {
+    match (status, low_power) {
+        (AppStatus::Active, true) => TrayGlyph::WaveformLowPower,
+        (AppStatus::Active, false) => TrayGlyph::Waveform,
+        (AppStatus::Bypassed, _) => TrayGlyph::WaveformSlashed,
+        (AppStatus::DriverMissing | AppStatus::Error(_), _) => TrayGlyph::Alert,
+    }
+}
+
 fn build_status_icon(status: &AppStatus, low_power: bool) -> Result<Icon, String> {
-    let rgba = generate_icon_rgba(status_icon_rgb(status, low_power), ICON_SIZE);
+    let rgba = generate_icon_rgba_with_glyph(
+        status_icon_rgb(status, low_power),
+        status_icon_glyph(status, low_power),
+        ICON_SIZE,
+    );
     Icon::from_rgba(rgba, ICON_SIZE, ICON_SIZE)
         .map_err(|err| format!("failed to build tray icon bitmap: {err}"))
 }
 
 /// Procedurally renders an anti-aliased status badge with a crisp 3-bar waveform glyph.
+#[cfg(test)]
 pub(crate) fn generate_icon_rgba(tint: [u8; 3], size: u32) -> Vec<u8> {
+    generate_icon_rgba_with_glyph(tint, TrayGlyph::Waveform, size)
+}
+
+/// Renders an anti-aliased badge whose glyph silhouette reflects state independently of hue.
+pub(crate) fn generate_icon_rgba_with_glyph(tint: [u8; 3], glyph: TrayGlyph, size: u32) -> Vec<u8> {
     let mut pixels = vec![0_u8; (size * size * 4) as usize];
     let center = (size as f32 - 1.0) * 0.5;
     let outer_radius = size as f32 * 0.44;
     let ring_thickness = size as f32 * 0.055;
 
-    // Three vertical rounded waveform bars scaled proportionally to `size`.
     let scale = size as f32 / 22.0;
     let bars: [(f32, f32, f32); 3] = [
         (-4.0 * scale, 2.8 * scale, 1.05 * scale),
@@ -369,17 +508,55 @@ pub(crate) fn generate_icon_rgba(tint: [u8; 3], size: u32) -> Vec<u8> {
             let mut g = rim[1] as f32 * (1.0 - inner_t) + tint[1] as f32 * inner_t;
             let mut b = rim[2] as f32 * (1.0 - inner_t) + tint[2] as f32 * inner_t;
 
-            // Compute anti-aliased coverage for the centered waveform bars.
             let mut glyph_alpha = 0.0_f32;
-            for (bx, half_h, half_w) in bars {
-                let gx = (dx - bx).abs() - half_w;
-                let gy = dy.abs() - half_h;
-                let sdf = gx.max(gy);
-                let cov = (0.5 - sdf).clamp(0.0, 1.0);
-                glyph_alpha = glyph_alpha.max(cov);
+            match glyph {
+                TrayGlyph::Waveform | TrayGlyph::WaveformLowPower | TrayGlyph::WaveformSlashed => {
+                    for (bx, half_h, half_w) in bars {
+                        let gx = (dx - bx).abs() - half_w;
+                        let gy = dy.abs() - half_h;
+                        let sdf = gx.max(gy);
+                        let cov = (0.5 - sdf).clamp(0.0, 1.0);
+                        glyph_alpha = glyph_alpha.max(cov);
+                    }
+                    if glyph == TrayGlyph::WaveformSlashed {
+                        // Crisp diagonal slash indicates bypassed audio regardless of color vision.
+                        let slash_dist = ((dx + dy) * std::f32::consts::FRAC_1_SQRT_2).abs();
+                        let along = ((dx - dy) * std::f32::consts::FRAC_1_SQRT_2).abs();
+                        let slash_cov = (1.15 * scale - slash_dist).clamp(0.0, 1.0)
+                            * (6.8 * scale - along).clamp(0.0, 1.0);
+                        // Knock out a thin border around the slash for unmistakable contrast.
+                        let gap_cov = (2.0 * scale - slash_dist).clamp(0.0, 1.0)
+                            * (7.2 * scale - along).clamp(0.0, 1.0);
+                        glyph_alpha *= 1.0 - gap_cov * 0.9;
+                        glyph_alpha = glyph_alpha.max(slash_cov);
+                    }
+                    if glyph == TrayGlyph::WaveformLowPower {
+                        // Compact corner leaf/dot badge signals Low Power independently of color.
+                        let bdx = dx - 5.4 * scale;
+                        let bdy = dy - 5.4 * scale;
+                        let bdist = (bdx * bdx + bdy * bdy).sqrt();
+                        let cutout = (3.4 * scale - bdist).clamp(0.0, 1.0);
+                        if cutout > 0.0 {
+                            r = r * (1.0 - cutout) + (tint[0] as f32 * 0.45) * cutout;
+                            g = g * (1.0 - cutout) + (tint[1] as f32 * 0.45) * cutout;
+                            b = b * (1.0 - cutout) + (tint[2] as f32 * 0.45) * cutout;
+                            glyph_alpha *= 1.0 - cutout;
+                        }
+                        let inner_dot = (2.2 * scale - bdist).clamp(0.0, 1.0);
+                        glyph_alpha = glyph_alpha.max(inner_dot);
+                    }
+                }
+                TrayGlyph::Alert => {
+                    // Bold `!` exclamation mark for Driver Missing / Error states.
+                    let stem_x = dx.abs() - 1.25 * scale;
+                    let stem_y = (dy + 1.5 * scale).abs() - 3.6 * scale;
+                    let stem = (0.5 - stem_x.max(stem_y)).clamp(0.0, 1.0);
+                    let dot_d = (dx * dx + (dy - 4.4 * scale).powi(2)).sqrt() - 1.45 * scale;
+                    let dot = (0.5 - dot_d).clamp(0.0, 1.0);
+                    glyph_alpha = stem.max(dot);
+                }
             }
 
-            // Blend crisp dark-tinted or white glyph inside badge (white gives strong legibility).
             if glyph_alpha > 0.0 {
                 r = r * (1.0 - glyph_alpha) + 255.0 * glyph_alpha;
                 g = g * (1.0 - glyph_alpha) + 255.0 * glyph_alpha;
@@ -448,6 +625,19 @@ mod tests {
             status_icon_rgb(&AppStatus::Bypassed, true),
             [0xF5, 0x9E, 0x0B]
         );
+
+        // Even with identical tint, each state silhouette must be visually distinct.
+        let same_tint = [0x80, 0x80, 0x80];
+        let g_active = generate_icon_rgba_with_glyph(same_tint, TrayGlyph::Waveform, ICON_SIZE);
+        let g_lp = generate_icon_rgba_with_glyph(same_tint, TrayGlyph::WaveformLowPower, ICON_SIZE);
+        let g_bypass =
+            generate_icon_rgba_with_glyph(same_tint, TrayGlyph::WaveformSlashed, ICON_SIZE);
+        let g_alert = generate_icon_rgba_with_glyph(same_tint, TrayGlyph::Alert, ICON_SIZE);
+        assert_ne!(g_active, g_lp);
+        assert_ne!(g_active, g_bypass);
+        assert_ne!(g_active, g_alert);
+        assert_ne!(g_lp, g_bypass);
+        assert_ne!(g_bypass, g_alert);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 pub mod controller;
 pub mod hotkey;
 pub mod hud;
+pub mod platform;
 pub mod power;
 pub mod profiles;
 pub mod tray;
@@ -14,11 +15,11 @@ use std::time::{Duration, Instant};
 use audio_engine::branding;
 use eframe::egui;
 
-use crate::controller::AppController;
+use crate::controller::{AppController, AppStatus};
 use crate::hotkey::BypassHotkey;
-use crate::hud::BypassHud;
+use crate::hud::{BypassHud, HudNotice};
 use crate::profiles::ProfileStore;
-use crate::tray::{popover_origin_at_cursor, TrayEvent, TrayHandle};
+use crate::tray::{popover_anchor_at_cursor, TrayEvent, TrayHandle};
 
 const HUD_ANIM_INTERVAL: Duration = Duration::from_millis(16);
 const VISIBLE_POLL_INTERVAL_AC: Duration = Duration::from_millis(25);
@@ -27,6 +28,7 @@ const HIDDEN_POLL_INTERVAL_AC: Duration = Duration::from_millis(250);
 const HIDDEN_POLL_INTERVAL_LOW_POWER: Duration = Duration::from_millis(500);
 const AUTO_HIDE_GRACE: Duration = Duration::from_millis(250);
 const REOPEN_SUPPRESS_WINDOW: Duration = Duration::from_millis(250);
+const TOP_ARROW_SPACE: f32 = 7.0;
 
 struct NoiceCancellerApp {
     controller: AppController,
@@ -41,6 +43,10 @@ struct NoiceCancellerApp {
     hud_init_attempted: bool,
     last_bypass: bool,
     last_low_power: bool,
+    last_on_battery: bool,
+    last_dark_mode: bool,
+    vibrancy_attempted: bool,
+    last_height: f32,
     window_visible: bool,
     initial_hide_pending: bool,
     opened_at: Option<Instant>,
@@ -50,13 +56,16 @@ struct NoiceCancellerApp {
 
 impl NoiceCancellerApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        widgets::apply_studio_theme(&cc.egui_ctx);
+        platform::install_system_fonts(&cc.egui_ctx);
+        let dark = platform::is_dark_mode();
+        widgets::apply_studio_theme_adaptive(&cc.egui_ctx, dark, false);
         // Hide immediately on frame 0 so macOS/winit doesn't leave the window visible at launch.
         cc.egui_ctx
             .send_viewport_cmd(egui::ViewportCommand::Visible(false));
         let controller = AppController::new(ProfileStore::default_path());
         let last_bypass = controller.current_params().bypass;
         let last_low_power = controller.low_power_active();
+        let last_on_battery = controller.on_battery();
         Self {
             controller,
             ui_state: ui::StudioUiState::default(),
@@ -70,6 +79,10 @@ impl NoiceCancellerApp {
             hud_init_attempted: false,
             last_bypass,
             last_low_power,
+            last_on_battery,
+            last_dark_mode: dark,
+            vibrancy_attempted: false,
+            last_height: ui::WINDOW_HEIGHT,
             window_visible: false,
             initial_hide_pending: true,
             opened_at: None,
@@ -79,8 +92,24 @@ impl NoiceCancellerApp {
     }
 
     fn show_popover(&mut self, ctx: &egui::Context) {
-        if let Some((x, y)) = popover_origin_at_cursor(ui::WINDOW_WIDTH) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+        if let Some(anchor) = popover_anchor_at_cursor(ui::WINDOW_WIDTH) {
+            self.ui_state.arrow_x = anchor.arrow_x;
+            self.ui_state.max_height = anchor.max_height;
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                anchor.x, anchor.y,
+            )));
+        }
+        let dark = platform::is_dark_mode();
+        let vibrant = if !self.vibrancy_attempted {
+            self.vibrancy_attempted = true;
+            platform::apply_popover_vibrancy(branding::APP_NAME)
+        } else {
+            self.ui_state.vibrant && !platform::reduce_transparency()
+        };
+        if dark != self.last_dark_mode || vibrant != self.ui_state.vibrant {
+            self.last_dark_mode = dark;
+            self.ui_state.vibrant = vibrant;
+            widgets::apply_studio_theme_adaptive(ctx, dark, vibrant);
         }
         self.window_visible = true;
         self.opened_at = Some(Instant::now());
@@ -118,7 +147,12 @@ impl NoiceCancellerApp {
             return;
         }
         self.tray_init_attempted = true;
-        match TrayHandle::new(self.controller.status(), self.controller.low_power_active()) {
+        match TrayHandle::new(
+            self.controller.status(),
+            self.controller.low_power_active(),
+            self.controller.on_battery(),
+            self.controller.low_power_is_auto(),
+        ) {
             Ok(handle) => {
                 self.tray = Some(handle);
                 if self.initial_hide_pending && !self.window_visible {
@@ -148,17 +182,21 @@ impl NoiceCancellerApp {
                         .last_auto_hide
                         .is_some_and(|t| t.elapsed() < REOPEN_SUPPRESS_WINDOW)
                     {
-                        // Clicking the tray icon to dismiss blurred the popover moments ago;
-                        // don't immediately pop it back open.
                         self.last_auto_hide = None;
                     } else {
                         self.show_popover(ctx);
                     }
                 }
                 TrayEvent::ToggleBypass => {
-                    let next_bypass = !self.controller.current_params().bypass;
-                    self.controller.set_bypass(next_bypass);
-                    self.ui_state.trigger_hotkey_pulse();
+                    let status = self.controller.status();
+                    if matches!(status, AppStatus::Active | AppStatus::Bypassed) {
+                        let next_bypass = !self.controller.current_params().bypass;
+                        self.controller.set_bypass(next_bypass);
+                        self.ui_state.trigger_hotkey_pulse();
+                    }
+                }
+                TrayEvent::ToggleLowPower => {
+                    self.controller.toggle_low_power();
                 }
                 TrayEvent::Quit => {
                     self.quitting = true;
@@ -172,7 +210,6 @@ impl NoiceCancellerApp {
 
 impl eframe::App for NoiceCancellerApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // On macOS, tray-icon, global-hotkey, and the HUD panel initialize on the main thread.
         self.ensure_tray(ctx);
         self.ensure_hotkey();
         self.ensure_hud();
@@ -180,35 +217,60 @@ impl eframe::App for NoiceCancellerApp {
         self.controller.tick();
         self.handle_tray_events(ctx);
 
-        if self
-            .bypass_hotkey
-            .as_ref()
-            .is_some_and(BypassHotkey::poll_toggled)
+        let status = self.controller.status();
+        let can_bypass = matches!(status, AppStatus::Active | AppStatus::Bypassed);
+        if can_bypass
+            && self
+                .bypass_hotkey
+                .as_ref()
+                .is_some_and(BypassHotkey::poll_toggled)
         {
             let next_bypass = !self.controller.current_params().bypass;
             self.controller.set_bypass(next_bypass);
             self.ui_state.trigger_hotkey_pulse();
         }
 
-        // Show top-center Dynamic Island HUD pill whenever bypass flips, or when
-        // low power mode toggles while noise cleanup is active.
+        // Honest Dynamic Island HUD notices: only show Low Power transitions when Active.
         let current_bypass = self.controller.current_params().bypass;
         let current_low_power = self.controller.low_power_active();
+        let current_on_battery = self.controller.on_battery();
+        let is_auto = self.controller.low_power_is_auto();
         let bypass_changed = current_bypass != self.last_bypass;
         let low_power_changed = current_low_power != self.last_low_power;
-        if bypass_changed || low_power_changed {
+        let battery_changed = current_on_battery != self.last_on_battery;
+
+        if bypass_changed || low_power_changed || battery_changed {
             self.last_bypass = current_bypass;
             self.last_low_power = current_low_power;
-            if bypass_changed || !current_bypass {
+            self.last_on_battery = current_on_battery;
+
+            let notice = if bypass_changed && can_bypass {
+                Some(if current_bypass {
+                    HudNotice::Bypassed
+                } else {
+                    HudNotice::NoiseCleanupOn
+                })
+            } else if low_power_changed && matches!(status, AppStatus::Active) {
+                Some(match (current_low_power, is_auto && battery_changed) {
+                    (true, true) => HudNotice::LowPowerAutoBattery,
+                    (true, false) => HudNotice::LowPowerManualOn,
+                    (false, true) => HudNotice::FullQualityAutoAc,
+                    (false, false) => HudNotice::FullQualityManualOn,
+                })
+            } else {
+                None
+            };
+
+            if let Some(n) = notice {
                 if let Some(hud) = self.hud.as_mut() {
-                    hud.show(!current_bypass, current_low_power);
+                    hud.show(n);
                 }
             }
         }
         let hud_active = self.hud.as_mut().is_some_and(BypassHud::tick);
 
         if let Some(tray) = self.tray.as_mut() {
-            tray.update_status(self.controller.status(), current_low_power);
+            tray.update_status(status, current_low_power, current_on_battery, is_auto);
         }
 
         if ctx.input(|i| i.viewport().close_requested()) {
@@ -220,10 +282,19 @@ impl eframe::App for NoiceCancellerApp {
             }
         }
 
-        // Popover UX: close on Escape or when clicking outside once focus settles.
+        // Popover UX: close on Escape / blur, quit on ⌘Q when focused.
         if self.window_visible && self.tray.is_some() && !self.quitting {
-            let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-            if esc_pressed {
+            let (esc_pressed, cmd_q) = ctx.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Escape),
+                    (i.modifiers.command || i.modifiers.ctrl) && i.key_pressed(egui::Key::Q),
+                )
+            });
+            if cmd_q {
+                self.quitting = true;
+                self.controller.flush_save();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if esc_pressed {
                 self.hide_popover(ctx);
             } else if self
                 .opened_at
@@ -252,37 +323,62 @@ impl eframe::App for NoiceCancellerApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let panel_frame = egui::Frame::central_panel(&ui.ctx().global_style())
-            .fill(widgets::CANVAS)
-            .stroke(egui::Stroke::new(1.0, widgets::HAIRLINE))
+        let p = widgets::palette(ui.ctx());
+        let full_rect = ui.max_rect();
+        let body_rect = egui::Rect::from_min_max(
+            egui::pos2(full_rect.left(), full_rect.top() + TOP_ARROW_SPACE),
+            full_rect.max,
+        );
+
+        let panel_frame = egui::Frame::NONE
+            .fill(p.canvas)
+            .stroke(egui::Stroke::new(1.0, p.hairline))
             .corner_radius(egui::CornerRadius::same(12))
             .inner_margin(egui::Margin::symmetric(14, 12));
 
         egui::CentralPanel::default()
-            .frame(panel_frame)
+            .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                if let Some(err) = &self.tray_error {
-                    ui.label(
-                        egui::RichText::new(format!("Tray unavailable: {err}"))
-                            .small()
-                            .color(widgets::RED),
-                    );
-                    ui.add_space(4.0);
-                }
-                if let Some(err) = &self.hotkey_error {
-                    ui.label(
-                        egui::RichText::new(format!("Shortcut unavailable: {err}"))
-                            .small()
-                            .color(widgets::AMBER),
-                    );
-                    ui.add_space(4.0);
-                }
-                if ui::render_popover_with_state(ui, &mut self.controller, &mut self.ui_state) {
-                    self.quitting = true;
-                    self.controller.flush_save();
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
+                ui.add_space(TOP_ARROW_SPACE);
+                panel_frame.show(ui, |ui| {
+                    if let Some(err) = &self.tray_error {
+                        ui.label(
+                            egui::RichText::new(format!("Tray unavailable: {err}"))
+                                .small()
+                                .color(widgets::RED),
+                        );
+                        ui.add_space(4.0);
+                    }
+                    if let Some(err) = &self.hotkey_error {
+                        ui.label(
+                            egui::RichText::new(format!("Shortcut unavailable: {err}"))
+                                .small()
+                                .color(widgets::AMBER),
+                        );
+                        ui.add_space(4.0);
+                    }
+                    let outcome =
+                        ui::render_popover_with_state(ui, &mut self.controller, &mut self.ui_state);
+                    let target_h = (outcome.desired_height + TOP_ARROW_SPACE)
+                        .clamp(260.0, self.ui_state.max_height);
+                    if (target_h - self.last_height).abs() > 1.5 {
+                        self.last_height = target_h;
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                                ui::WINDOW_WIDTH,
+                                target_h,
+                            )));
+                    }
+                    if outcome.quit {
+                        self.quitting = true;
+                        self.controller.flush_save();
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                });
             });
+
+        // Upward chevron floating cleanly in the transparent strip above the rounded popover card.
+        widgets::draw_popover_arrow(ui.painter(), body_rect, self.ui_state.arrow_x, &p);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

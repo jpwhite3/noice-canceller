@@ -1,6 +1,8 @@
-//! Lightweight top-center "Dynamic Island" HUD pill shown when bypass toggles.
+//! Lightweight top-center "Dynamic Island" HUD pill for audio state changes.
 
 use std::time::{Duration, Instant};
+
+use crate::platform;
 
 /// Fade-in duration when the HUD appears.
 const FADE_IN: Duration = Duration::from_millis(120);
@@ -9,30 +11,103 @@ const HOLD: Duration = Duration::from_millis(1300);
 /// Fade-out duration before hiding the HUD panel.
 const FADE_OUT: Duration = Duration::from_millis(320);
 
-const HUD_WIDTH: f64 = 228.0;
 const HUD_HEIGHT: f64 = 38.0;
 const HUD_TOP_GAP: f64 = 8.0;
 
-/// Returns the HUD label text and accent RGB color for the active/low-power state.
-pub fn hud_appearance(active: bool, low_power: bool) -> (&'static str, [u8; 3]) {
-    match (active, low_power) {
-        (true, true) => ("Low Power On", [0x3B, 0x82, 0xF6]), // Blue
-        (true, false) => ("Noise Cleanup On", [0x10, 0xB9, 0x81]), // Emerald
-        (false, _) => ("Bypassed", [0xF5, 0x9E, 0x0B]),       // Amber/Orange
+/// Specific notification shown in the transient Dynamic Island HUD pill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HudNotice {
+    NoiseCleanupOn,
+    Bypassed,
+    LowPowerManualOn,
+    LowPowerAutoBattery,
+    FullQualityManualOn,
+    FullQualityAutoAc,
+}
+
+/// Visual spec for a [`HudNotice`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HudSpec {
+    pub label: &'static str,
+    pub rgb: [u8; 3],
+    pub show_bypass_badge: bool,
+    pub width: f64,
+}
+
+/// Returns label, accent RGB, shortcut-badge visibility, and pill width for `notice`.
+pub fn hud_spec(notice: HudNotice) -> HudSpec {
+    match notice {
+        HudNotice::NoiseCleanupOn => HudSpec {
+            label: "Noise Cleanup On",
+            rgb: [0x10, 0xB9, 0x81],
+            show_bypass_badge: true,
+            width: 228.0,
+        },
+        HudNotice::Bypassed => HudSpec {
+            label: "Bypassed",
+            rgb: [0xF5, 0x9E, 0x0B],
+            show_bypass_badge: true,
+            width: 174.0,
+        },
+        HudNotice::LowPowerManualOn => HudSpec {
+            label: "Low Power On",
+            rgb: [0x3B, 0x82, 0xF6],
+            show_bypass_badge: false,
+            width: 162.0,
+        },
+        HudNotice::LowPowerAutoBattery => HudSpec {
+            label: "Low Power · Battery",
+            rgb: [0x3B, 0x82, 0xF6],
+            show_bypass_badge: false,
+            width: 196.0,
+        },
+        HudNotice::FullQualityManualOn => HudSpec {
+            label: "Full Quality On",
+            rgb: [0x10, 0xB9, 0x81],
+            show_bypass_badge: false,
+            width: 168.0,
+        },
+        HudNotice::FullQualityAutoAc => HudSpec {
+            label: "Full Quality · AC",
+            rgb: [0x10, 0xB9, 0x81],
+            show_bypass_badge: false,
+            width: 184.0,
+        },
     }
+}
+
+/// Legacy helper mapping `(active, low_power)` to label and RGB.
+pub fn hud_appearance(active: bool, low_power: bool) -> (&'static str, [u8; 3]) {
+    let spec = match (active, low_power) {
+        (true, true) => hud_spec(HudNotice::LowPowerManualOn),
+        (true, false) => hud_spec(HudNotice::NoiseCleanupOn),
+        (false, _) => hud_spec(HudNotice::Bypassed),
+    };
+    (spec.label, spec.rgb)
 }
 
 /// Computes the HUD opacity `[0.0, 1.0]` for the elapsed display duration.
 ///
-/// Returns `None` once the animation has completed and the HUD should hide.
+/// Honors `reduce_motion` by skipping fade ramps. Returns `None` once expired.
 pub fn compute_hud_alpha(elapsed: Duration) -> Option<f64> {
-    let total = FADE_IN + HOLD + FADE_OUT;
+    compute_hud_alpha_with_motion(elapsed, false)
+}
+
+/// Computes the HUD opacity `[0.0, 1.0]`, skipping fade ramps when `reduce_motion` is true.
+pub fn compute_hud_alpha_with_motion(elapsed: Duration, reduce_motion: bool) -> Option<f64> {
+    let total = if reduce_motion {
+        HOLD
+    } else {
+        FADE_IN + HOLD + FADE_OUT
+    };
     if elapsed >= total {
         return None;
     }
+    if reduce_motion {
+        return Some(1.0);
+    }
     if elapsed < FADE_IN {
         let t = elapsed.as_secs_f64() / FADE_IN.as_secs_f64();
-        // Smooth ease-out fade in.
         return Some(1.0 - (1.0 - t) * (1.0 - t));
     }
     if elapsed < FADE_IN + HOLD {
@@ -40,12 +115,11 @@ pub fn compute_hud_alpha(elapsed: Duration) -> Option<f64> {
     }
     let out_elapsed = elapsed - (FADE_IN + HOLD);
     let t = (out_elapsed.as_secs_f64() / FADE_OUT.as_secs_f64()).clamp(0.0, 1.0);
-    // Smooth ease-in fade out.
     Some(1.0 - t * t)
 }
 
 #[cfg(target_os = "macos")]
-mod platform {
+mod native {
     use super::*;
 
     use objc2::rc::Retained;
@@ -59,7 +133,6 @@ mod platform {
 
     use crate::hotkey::BYPASS_SHORTCUT_LABEL;
 
-    // AppKit `NSStatusWindowLevel` floats above standard windows and fullscreen apps.
     const NS_STATUS_WINDOW_LEVEL: isize = 25;
 
     pub struct NativeHud {
@@ -67,13 +140,17 @@ mod platform {
         pill: Retained<NSBox>,
         dot: Retained<NSBox>,
         label: Retained<NSTextField>,
+        badge: Retained<NSTextField>,
         shown_at: Option<Instant>,
+        reduce_motion: bool,
+        current_width: f64,
     }
 
     impl NativeHud {
         pub fn new() -> Option<Self> {
             let mtm = MainThreadMarker::new()?;
-            let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(HUD_WIDTH, HUD_HEIGHT));
+            let init_w = 228.0;
+            let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(init_w, HUD_HEIGHT));
             let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
 
             let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
@@ -107,7 +184,6 @@ mod platform {
                 0.94,
             ));
 
-            // Glowing status dot (10x10 pt circle).
             let dot_size = 10.0;
             let dot_rect = NSRect::new(
                 NSPoint::new(15.0, (HUD_HEIGHT - dot_size) * 0.5),
@@ -119,7 +195,6 @@ mod platform {
             dot.setCornerRadius(dot_size * 0.5);
             dot.setBorderWidth(0.0);
 
-            // Primary status text.
             let label = NSTextField::labelWithString(&NSString::from_str("Noise Cleanup On"), mtm);
             let label_font = unsafe { NSFont::systemFontOfSize_weight(12.5, NSFontWeightSemibold) };
             label.setFont(Some(&label_font));
@@ -134,7 +209,6 @@ mod platform {
                 NSSize::new(146.0, 19.0),
             ));
 
-            // Subtle shortcut badge on the right.
             let badge =
                 NSTextField::labelWithString(&NSString::from_str(BYPASS_SHORTCUT_LABEL), mtm);
             let badge_font = unsafe { NSFont::systemFontOfSize_weight(11.0, NSFontWeightMedium) };
@@ -146,7 +220,7 @@ mod platform {
                 0.9,
             )));
             badge.setFrame(NSRect::new(
-                NSPoint::new(182.0, 10.5),
+                NSPoint::new(init_w - 46.0, 10.5),
                 NSSize::new(36.0, 17.0),
             ));
 
@@ -160,16 +234,20 @@ mod platform {
                 pill,
                 dot,
                 label,
+                badge,
                 shown_at: None,
+                reduce_motion: false,
+                current_width: init_w,
             })
         }
 
-        pub fn show(&mut self, active: bool, low_power: bool) {
+        pub fn show(&mut self, notice: HudNotice) {
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };
 
-            let (text, [r, g, b]) = hud_appearance(active, low_power);
+            let spec = hud_spec(notice);
+            let [r, g, b] = spec.rgb;
             let accent = NSColor::colorWithSRGBRed_green_blue_alpha(
                 r as f64 / 255.0,
                 g as f64 / 255.0,
@@ -185,19 +263,39 @@ mod platform {
 
             self.dot.setFillColor(&accent);
             self.pill.setBorderColor(&border);
-            self.label.setStringValue(&NSString::from_str(text));
+            self.label.setStringValue(&NSString::from_str(spec.label));
+            self.badge.setHidden(!spec.show_bypass_badge);
 
-            // Position top-center on the display containing the cursor.
-            if let Some(frame) = hud_frame_for_active_screen(mtm) {
+            self.current_width = spec.width;
+            let label_w = if spec.show_bypass_badge {
+                (spec.width - 80.0).max(70.0)
+            } else {
+                (spec.width - 48.0).max(90.0)
+            };
+            self.pill.setFrame(NSRect::new(
+                NSPoint::new(0.0, 0.0),
+                NSSize::new(spec.width, HUD_HEIGHT),
+            ));
+            self.label.setFrame(NSRect::new(
+                NSPoint::new(34.0, 9.5),
+                NSSize::new(label_w, 19.0),
+            ));
+            self.badge.setFrame(NSRect::new(
+                NSPoint::new(spec.width - 46.0, 10.5),
+                NSSize::new(36.0, 17.0),
+            ));
+
+            if let Some(frame) = hud_frame_for_active_screen(mtm, spec.width) {
                 self.panel.setFrame_display(frame, true);
             }
 
+            self.reduce_motion = platform::reduce_motion();
             let was_visible = self.shown_at.is_some();
             self.shown_at = Some(Instant::now());
-            if !was_visible {
-                self.panel.setAlphaValue(0.05);
-            } else {
+            if self.reduce_motion || was_visible {
                 self.panel.setAlphaValue(1.0);
+            } else {
+                self.panel.setAlphaValue(0.05);
             }
             self.panel.orderFrontRegardless();
         }
@@ -206,7 +304,7 @@ mod platform {
             let Some(shown_at) = self.shown_at else {
                 return false;
             };
-            match compute_hud_alpha(shown_at.elapsed()) {
+            match compute_hud_alpha_with_motion(shown_at.elapsed(), self.reduce_motion) {
                 Some(alpha) => {
                     self.panel.setAlphaValue(alpha);
                     true
@@ -225,7 +323,7 @@ mod platform {
         }
     }
 
-    fn hud_frame_for_active_screen(mtm: MainThreadMarker) -> Option<NSRect> {
+    fn hud_frame_for_active_screen(mtm: MainThreadMarker, width: f64) -> Option<NSRect> {
         let screens = NSScreen::screens(mtm);
         if screens.is_empty() {
             return None;
@@ -243,17 +341,19 @@ mod platform {
             .unwrap_or_else(|| screens.objectAtIndex(0));
 
         let visible = chosen.visibleFrame();
-        let x = visible.origin.x + (visible.size.width - HUD_WIDTH) * 0.5;
+        let x = visible.origin.x + (visible.size.width - width) * 0.5;
         let y = (visible.origin.y + visible.size.height) - HUD_HEIGHT - HUD_TOP_GAP;
         Some(NSRect::new(
             NSPoint::new(x, y),
-            NSSize::new(HUD_WIDTH, HUD_HEIGHT),
+            NSSize::new(width, HUD_HEIGHT),
         ))
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-mod platform {
+mod native {
+    use super::HudNotice;
+
     pub struct NativeHud;
 
     impl NativeHud {
@@ -261,7 +361,7 @@ mod platform {
             Some(Self)
         }
 
-        pub fn show(&mut self, _active: bool, _low_power: bool) {}
+        pub fn show(&mut self, _notice: HudNotice) {}
 
         pub fn tick(&mut self) -> bool {
             false
@@ -275,19 +375,18 @@ mod platform {
 
 /// Top-center transient pill notification for noise-cleanup state changes.
 pub struct BypassHud {
-    inner: platform::NativeHud,
+    inner: native::NativeHud,
 }
 
 impl BypassHud {
     /// Creates the HUD overlay panel on the main thread (macOS).
     pub fn new() -> Option<Self> {
-        platform::NativeHud::new().map(|inner| Self { inner })
+        native::NativeHud::new().map(|inner| Self { inner })
     }
 
-    /// Shows the HUD pill for Full Quality (`active=true, low_power=false`),
-    /// Low Power (`active=true, low_power=true`), or Bypassed (`active=false`).
-    pub fn show(&mut self, active: bool, low_power: bool) {
-        self.inner.show(active, low_power);
+    /// Shows the HUD pill for a specific [`HudNotice`].
+    pub fn show(&mut self, notice: HudNotice) {
+        self.inner.show(notice);
     }
 
     /// Advances fade animation; returns `true` while the HUD remains visible.
@@ -322,21 +421,34 @@ mod tests {
     }
 
     #[test]
-    fn hud_appearance_distinguishes_full_quality_low_power_and_bypassed() {
-        let (full_txt, full_rgb) = hud_appearance(true, false);
-        let (lp_txt, lp_rgb) = hud_appearance(true, true);
-        let (byp_txt, byp_rgb) = hud_appearance(false, false);
-        let (byp_lp_txt, byp_lp_rgb) = hud_appearance(false, true);
+    fn hud_alpha_respects_reduce_motion() {
+        assert_eq!(
+            compute_hud_alpha_with_motion(Duration::ZERO, true),
+            Some(1.0)
+        );
+        assert_eq!(
+            compute_hud_alpha_with_motion(HOLD - Duration::from_millis(10), true),
+            Some(1.0)
+        );
+        assert_eq!(compute_hud_alpha_with_motion(HOLD, true), None);
+    }
 
-        assert_eq!(full_txt, "Noise Cleanup On");
-        assert_eq!(lp_txt, "Low Power On");
-        assert_eq!(byp_txt, "Bypassed");
-        assert_eq!(byp_lp_txt, "Bypassed");
+    #[test]
+    fn hud_spec_shows_bypass_badge_only_on_bypass_notices() {
+        assert!(hud_spec(HudNotice::NoiseCleanupOn).show_bypass_badge);
+        assert!(hud_spec(HudNotice::Bypassed).show_bypass_badge);
+        assert!(!hud_spec(HudNotice::LowPowerManualOn).show_bypass_badge);
+        assert!(!hud_spec(HudNotice::LowPowerAutoBattery).show_bypass_badge);
+        assert!(!hud_spec(HudNotice::FullQualityManualOn).show_bypass_badge);
+        assert!(!hud_spec(HudNotice::FullQualityAutoAc).show_bypass_badge);
 
-        assert_ne!(full_rgb, lp_rgb);
-        assert_ne!(lp_rgb, byp_rgb);
-        assert_ne!(full_rgb, byp_rgb);
-        assert_eq!(byp_rgb, byp_lp_rgb);
-        assert_eq!(lp_rgb, [0x3B, 0x82, 0xF6]);
+        assert_eq!(
+            hud_spec(HudNotice::LowPowerManualOn).rgb,
+            [0x3B, 0x82, 0xF6]
+        );
+        assert_eq!(
+            hud_spec(HudNotice::LowPowerAutoBattery).label,
+            "Low Power · Battery"
+        );
     }
 }

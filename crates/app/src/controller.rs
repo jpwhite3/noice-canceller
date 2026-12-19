@@ -24,6 +24,17 @@ pub const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 /// Interval between background checks for OS default input device changes.
 pub const DEFAULT_INPUT_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
+/// Duration of the one-tap headphone Mic Test preview.
+pub const MIC_TEST_DURATION: Duration = Duration::from_secs(3);
+
+/// User-facing Low Power Mode control setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LowPowerSetting {
+    Auto,
+    On,
+    Off,
+}
+
 /// High-level application status displayed by the tray icon and control panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AppStatus {
@@ -191,6 +202,8 @@ pub struct AppController {
     monitor_enabled: bool,
     monitor_device_id: Option<String>,
     monitor_warning: Option<String>,
+    mic_test_until: Option<Instant>,
+    mic_test_prev_monitor: bool,
     model_warning: Option<String>,
     cached_pipeline: Option<DspPipeline>,
     attempted_modes: [bool; 2],
@@ -235,6 +248,8 @@ impl AppController {
             monitor_enabled: false,
             monitor_device_id: None,
             monitor_warning: None,
+            mic_test_until: None,
+            mic_test_prev_monitor: false,
             model_warning: None,
             cached_pipeline: None,
             attempted_modes: [false; 2],
@@ -476,8 +491,10 @@ impl AppController {
             self.mark_dirty();
         }
 
-        // Lazily load the requested mode model on first switch to that mode.
+        // Lazily load the requested mode model on first switch to that mode,
+        // unless Low Power Mode is active (deferring heavy model load off battery).
         if mode != prev_mode
+            && !self.low_power_active()
             && !self.attempted_modes[Self::mode_index(mode)]
             && self.session.is_some()
         {
@@ -494,6 +511,7 @@ impl AppController {
             self.monitor_enabled = false;
             self.monitor_device_id = device_id;
             self.monitor_warning = None;
+            self.mic_test_until = None;
             if let Some(session) = self.session.as_mut() {
                 if let Err(err) = session.set_monitor_device(None) {
                     let msg = err.to_string();
@@ -550,24 +568,97 @@ impl AppController {
         self.low_power_override.is_none()
     }
 
+    /// Returns the explicit 3-way Low Power Mode setting (`Auto`, `On`, or `Off`).
+    pub fn low_power_setting(&self) -> LowPowerSetting {
+        match self.low_power_override {
+            None => LowPowerSetting::Auto,
+            Some(true) => LowPowerSetting::On,
+            Some(false) => LowPowerSetting::Off,
+        }
+    }
+
+    /// Sets Low Power Mode explicitly (`Auto` follows battery power, `On`/`Off` override it).
+    pub fn set_low_power_mode(&mut self, setting: LowPowerSetting) {
+        let was_active = self.low_power_active();
+        self.low_power_override = match setting {
+            LowPowerSetting::Auto => None,
+            LowPowerSetting::On => Some(true),
+            LowPowerSetting::Off => Some(false),
+        };
+        let is_active = self.low_power_active();
+        self.params.set_low_power(is_active);
+        if was_active && !is_active {
+            self.ensure_selected_mode_loaded();
+        }
+    }
+
     /// Toggles Low Power Mode manually (switching off auto if toggled against power state).
     pub fn toggle_low_power(&mut self) {
-        let next = !self.low_power_active();
+        let was_active = self.low_power_active();
+        let next = !was_active;
         if next == self.power_monitor.on_battery() {
             self.low_power_override = None;
         } else {
             self.low_power_override = Some(next);
         }
         self.params.set_low_power(next);
+        if was_active && !next {
+            self.ensure_selected_mode_loaded();
+        }
+    }
+
+    fn ensure_selected_mode_loaded(&mut self) {
+        let mode = self.params.snapshot().mode;
+        if !self.attempted_modes[Self::mode_index(mode)] && self.session.is_some() {
+            self.start_or_restart_session();
+        }
+    }
+
+    /// Starts a temporary 3-second headphone Mic Test preview.
+    pub fn start_mic_test(&mut self, device_id: Option<String>) -> Result<(), String> {
+        let prev_monitor = self.monitor_enabled;
+        if !self.monitor_enabled {
+            self.set_monitor(true, device_id)?;
+        }
+        self.mic_test_prev_monitor = prev_monitor;
+        self.mic_test_until = Some(Instant::now() + MIC_TEST_DURATION);
+        Ok(())
+    }
+
+    /// Stops an active Mic Test preview, restoring the prior monitor state.
+    pub fn stop_mic_test(&mut self) {
+        if self.mic_test_until.take().is_some() && !self.mic_test_prev_monitor {
+            let keep_id = self.monitor_device_id.clone();
+            let _ = self.set_monitor(false, keep_id);
+        }
+    }
+
+    /// Returns remaining time on an active Mic Test preview, if running.
+    pub fn mic_test_remaining(&self) -> Option<Duration> {
+        let until = self.mic_test_until?;
+        let now = Instant::now();
+        if now >= until {
+            None
+        } else {
+            Some(until - now)
+        }
     }
 
     /// Polls session health, follows OS default input changes when enabled,
-    /// tracks AC/battery power transitions, refreshes the cached meter snapshot,
-    /// and flushes debounced profile saves.
+    /// tracks AC/battery power transitions, manages Mic Test expiry,
+    /// refreshes the cached meter snapshot, and flushes debounced profile saves.
     pub fn tick(&mut self) {
         let now = Instant::now();
         if self.power_monitor.poll_if_due(now) {
-            self.params.set_low_power(self.low_power_active());
+            let was_active = self.params.snapshot().low_power;
+            let is_active = self.low_power_active();
+            self.params.set_low_power(is_active);
+            if was_active && !is_active {
+                self.ensure_selected_mode_loaded();
+            }
+        }
+        if self.mic_test_until.is_some_and(|until| now >= until) {
+            self.stop_mic_test();
         }
         self.poll_default_input_if_due(now);
         self.poll_session_state();
@@ -1368,5 +1459,56 @@ mod tests {
         assert!(!ctrl.low_power_active());
         assert!(!ctrl.current_params().low_power);
         assert_eq!(ctrl.low_power_override, None);
+    }
+
+    #[test]
+    fn low_power_defers_mode_lazy_load_until_disabled() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("profiles.json");
+        let backend = FakeBackend::new(
+            vec![dev("in-1", "Mic", true)],
+            vec![dev("out-vmic", VIRTUAL_MIC_NAME, false)],
+        );
+        let starts = backend.starts.clone();
+        let mut ctrl = AppController::with_backend(path, Box::new(backend));
+        let initial_starts = *starts.lock().unwrap();
+
+        ctrl.set_low_power_mode(LowPowerSetting::On);
+        assert_eq!(ctrl.low_power_setting(), LowPowerSetting::On);
+        assert!(ctrl.low_power_active());
+
+        // Switching to Quality while in Low Power must NOT restart session to load model yet.
+        ctrl.update_profile_params(65.0, false, HumFrequency::Hz60, 20.0, DenoiseMode::Quality);
+        assert_eq!(*starts.lock().unwrap(), initial_starts);
+
+        // Returning to Full Quality triggers the deferred lazy load once.
+        ctrl.set_low_power_mode(LowPowerSetting::Off);
+        assert_eq!(ctrl.low_power_setting(), LowPowerSetting::Off);
+        assert!(!ctrl.low_power_active());
+        assert_eq!(*starts.lock().unwrap(), initial_starts + 1);
+    }
+
+    #[test]
+    fn mic_test_enables_and_auto_restores_monitor() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("profiles.json");
+        let backend = FakeBackend::new(
+            vec![dev("in-1", "Mic", true)],
+            vec![
+                dev("out-vmic", VIRTUAL_MIC_NAME, false),
+                dev("out-hp", "Headphones", true),
+            ],
+        );
+        let mut ctrl = AppController::with_backend(path, Box::new(backend));
+        assert!(!ctrl.monitor_enabled());
+
+        ctrl.start_mic_test(Some("out-hp".to_owned()))
+            .expect("mic test starts");
+        assert!(ctrl.monitor_enabled());
+        assert!(ctrl.mic_test_remaining().is_some());
+
+        ctrl.stop_mic_test();
+        assert!(!ctrl.monitor_enabled());
+        assert!(ctrl.mic_test_remaining().is_none());
     }
 }
