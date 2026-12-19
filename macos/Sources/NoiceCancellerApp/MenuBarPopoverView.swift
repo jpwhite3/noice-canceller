@@ -2,7 +2,10 @@ import SwiftUI
 
 struct MenuBarPopoverView: View {
     @Bindable var bridge: EngineBridge
+    var onRequestResize: ((CGSize) -> Void)? = nil
+    var onQuit: (() -> Void)? = nil
     @State private var showFineTune = false
+    @State private var scrollContentHeight: CGFloat = 310
     @State private var launchAtLogin = SystemObservers.launchAtLoginEnabled
     @State private var loginError: String?
 
@@ -19,16 +22,46 @@ struct MenuBarPopoverView: View {
         VStack(spacing: 12) {
             headerRow
 
-            if bridge.activeView == .main {
-                mainContent
-            } else {
-                settingsContent
+            ScrollView(.vertical) {
+                VStack(spacing: 10) {
+                    if bridge.activeView == .main {
+                        mainContent
+                    } else {
+                        settingsContent
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .background(
+                    GeometryReader { innerGeo in
+                        Color.clear
+                            .onAppear { scrollContentHeight = innerGeo.size.height }
+                            .onChange(of: innerGeo.size.height) { _, h in
+                                if abs(h - scrollContentHeight) > 1.0 {
+                                    scrollContentHeight = h
+                                }
+                            }
+                    }
+                )
             }
+            .scrollIndicators(scrollContentHeight > 490 ? .visible : .hidden)
+            .frame(height: min(max(scrollContentHeight, 210), 490))
+
+            Divider().opacity(0.45)
 
             footerRow
         }
         .padding(14)
         .frame(width: 348)
+        .fixedSize(horizontal: true, vertical: true)
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { onRequestResize?(geo.size) }
+                    .onChange(of: geo.size) { _, newSize in
+                        onRequestResize?(newSize)
+                    }
+            }
+        )
         .onAppear {
             bridge.setPopoverVisible(true)
             launchAtLogin = SystemObservers.launchAtLoginEnabled
@@ -633,8 +666,12 @@ struct MenuBarPopoverView: View {
             Text("·")
                 .foregroundStyle(.tertiary)
             Button("Quit") {
-                bridge.shutdown()
-                NSApplication.shared.terminate(nil)
+                if let onQuit {
+                    onQuit()
+                } else {
+                    bridge.shutdown()
+                    NSApplication.shared.terminate(nil)
+                }
             }
             .buttonStyle(.plain)
             .font(.system(size: 10.5, weight: .medium))
