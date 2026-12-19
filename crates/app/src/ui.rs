@@ -250,7 +250,7 @@ fn render_hero_header(
 
     ui.horizontal(|ui| {
         if ui_state.view == PopoverView::Settings {
-            if widgets::icon_button(ui, "‹", "Back to controls", false).clicked() {
+            if widgets::back_button(ui, "Back to controls").clicked() {
                 ui_state.view = PopoverView::Main;
             }
             ui.vertical(|ui| {
@@ -287,7 +287,7 @@ fn render_hero_header(
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
-            if widgets::icon_button(ui, "⚙", "Settings", false).clicked() {
+            if widgets::gear_button(ui, "Settings", false).clicked() {
                 ui_state.launch_at_login = platform::launch_at_login_enabled();
                 ui_state.view = PopoverView::Settings;
             }
@@ -406,7 +406,7 @@ fn render_io_card(
     let follow_default = controller.follow_default_input();
     let selected_in_id = controller.selected_input_id().map(str::to_owned);
     let selected_in_label = input_combo_label(follow_default, selected_in_id.as_deref(), &inputs);
-    let display_in_label = widgets::truncate_end(&selected_in_label, 34);
+    let display_in_label = widgets::truncate_end(&selected_in_label, 38);
     let default_option_label = inputs
         .iter()
         .find(|(_, _, is_default)| *is_default)
@@ -559,7 +559,7 @@ fn render_tuning_card(
     let p = widgets::palette(ui.ctx());
     let mut cleanup_pct = params.cleanup_pct;
     let mut hum_cut = params.hum_cut;
-    let hum_freq = params.hum_freq;
+    let mut hum_freq = params.hum_freq;
     let mut voice_boost_pct = params.voice_boost_pct;
     let mode = params.mode;
     let mut changed = false;
@@ -586,16 +586,18 @@ fn render_tuning_card(
     card(ui, p.card_border, |ui| {
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
 
-        // Quick 1-click tuning presets.
+        // Quick 1-click tuning presets — never falsely highlight Balanced when sliders are Custom.
         let mut active_preset = TuningPreset::from_params(cleanup_pct, voice_boost_pct);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Preset").size(12.0).color(label_col));
+            if active_preset.is_none() {
+                ui.label(RichText::new("Custom").size(10.5).color(p.text_muted));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut current = active_preset.unwrap_or(TuningPreset::Balanced);
-                if widgets::segmented_control_a11y(
+                if widgets::segmented_control_optional(
                     ui,
                     "tuning_preset_seg",
-                    &mut current,
+                    &mut active_preset,
                     &[
                         (
                             TuningPreset::Natural,
@@ -617,11 +619,12 @@ fn render_tuning_card(
                     206.0,
                     enabled,
                 ) {
-                    active_preset = Some(current);
-                    let (c, v) = current.values();
-                    cleanup_pct = c;
-                    voice_boost_pct = v;
-                    changed = true;
+                    if let Some(selected) = active_preset {
+                        let (c, v) = selected.values();
+                        cleanup_pct = c;
+                        voice_boost_pct = v;
+                        changed = true;
+                    }
                 }
             });
         });
@@ -693,16 +696,38 @@ fn render_tuning_card(
         card_divider(ui);
         ui.add_space(2.0);
 
-        // Hum Cut row (frequency picker lives cleanly in Settings).
-        let freq_note = match hum_freq {
-            HumFrequency::Hz60 => "60 Hz notch (configure in Settings)",
-            HumFrequency::Hz50 => "50 Hz notch (configure in Settings)",
+        // Hum Cut row (clean clickable `60 Hz ›` link — no instructional meta-copy).
+        let freq_chip = match hum_freq {
+            HumFrequency::Hz60 => "60 Hz ›",
+            HumFrequency::Hz50 => "50 Hz ›",
         };
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
                 ui.label(RichText::new("Hum Cut").size(12.0).color(label_col));
-                ui.label(RichText::new(freq_note).size(10.5).color(p.text_muted));
+                let chip = ui.add(
+                    egui::Label::new(RichText::new(freq_chip).size(10.5).color(
+                        if enabled && hum_cut {
+                            p.text_secondary
+                        } else {
+                            p.text_muted
+                        },
+                    ))
+                    .sense(egui::Sense::click()),
+                );
+                if chip.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if chip
+                    .on_hover_text("Click to switch between 60 Hz and 50 Hz notch")
+                    .clicked()
+                {
+                    hum_freq = match hum_freq {
+                        HumFrequency::Hz60 => HumFrequency::Hz50,
+                        HumFrequency::Hz50 => HumFrequency::Hz60,
+                    };
+                    changed = true;
+                }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::pill_toggle_a11y(
@@ -853,11 +878,11 @@ fn render_monitor_card(ui: &mut Ui, controller: &mut AppController) {
                     }
                 }
 
-                let test_label = match test_remaining {
-                    Some(rem) => format!("Stop · {:.1}s", rem.as_secs_f32()),
-                    None => "Test 3s".to_owned(),
+                let (test_label, test_accent) = match test_remaining {
+                    Some(rem) => (format!("Stop · {:.1}s", rem.as_secs_f32()), AMBER),
+                    None => ("Test 3s".to_owned(), p.text_secondary),
                 };
-                if widgets::soft_button(ui, &test_label, AMBER)
+                if widgets::soft_button(ui, &test_label, test_accent)
                     .on_hover_text("Play 3 seconds of cleaned audio to your headphones")
                     .clicked()
                 {
@@ -1182,18 +1207,19 @@ fn render_settings_view(
     });
 }
 
-fn active_profile_footer_label(controller: &AppController) -> String {
-    let profile_name = controller
-        .selected_input_id()
-        .and_then(|id| controller.inputs().iter().find(|d| d.id == id))
-        .map(|d| d.name.as_str())
-        .unwrap_or("None");
-    let prefix = if controller.follow_default_input() {
-        "Auto"
+fn engine_telemetry_footer_label(controller: &AppController) -> String {
+    let latency_ms = if controller.low_power_active() {
+        10
     } else {
-        "Pinned"
+        match controller.current_params().mode {
+            DenoiseMode::LowLatency => 10,
+            DenoiseMode::Quality => 30,
+        }
     };
-    widgets::truncate_end(&format!("{prefix} · {profile_name}"), 24)
+    format!(
+        "{} kHz · ~{latency_ms} ms",
+        audio_engine::INTERNAL_SAMPLE_RATE / 1000
+    )
 }
 
 fn render_footer(ui: &mut Ui, controller: &AppController) -> bool {
@@ -1202,7 +1228,8 @@ fn render_footer(ui: &mut Ui, controller: &AppController) -> bool {
     ui.add_space(1.0);
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new(active_profile_footer_label(controller))
+            RichText::new(engine_telemetry_footer_label(controller))
+                .monospace()
                 .size(10.5)
                 .color(p.text_muted),
         );

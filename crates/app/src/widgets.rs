@@ -48,12 +48,12 @@ pub struct Palette {
 impl Palette {
     pub fn dark(vibrant: bool) -> Self {
         let canvas = if vibrant {
-            Color32::from_rgba_unmultiplied(0x0C, 0x11, 0x1C, 214)
+            Color32::from_rgba_unmultiplied(0x0D, 0x13, 0x20, 168)
         } else {
             CANVAS
         };
         let card_bg = if vibrant {
-            Color32::from_rgba_unmultiplied(0x16, 0x1F, 0x30, 210)
+            Color32::from_rgba_unmultiplied(0x16, 0x1F, 0x32, 148)
         } else {
             CARD_BG
         };
@@ -61,14 +61,14 @@ impl Palette {
             dark: true,
             canvas,
             card_bg,
-            card_bg_elevated: CARD_BG_ELEVATED,
-            card_border: Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 18),
-            hairline: Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 28),
-            track_bg: TRACK_BG,
-            toggle_off: Color32::from_rgb(0x2B, 0x37, 0x4B),
+            card_bg_elevated: Color32::from_rgba_unmultiplied(0x22, 0x2D, 0x42, 225),
+            card_border: Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 28),
+            hairline: Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 42),
+            track_bg: Color32::from_rgba_unmultiplied(0x06, 0x0A, 0x12, 185),
+            toggle_off: Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 44),
             text_primary: TEXT_PRIMARY,
-            text_secondary: TEXT_SECONDARY,
-            text_muted: Color32::from_rgb(0x7C, 0x8B, 0xA1),
+            text_secondary: Color32::from_rgb(0xB0, 0xBE, 0xD0),
+            text_muted: Color32::from_rgb(0x88, 0x97, 0xAD),
             amber_border: AMBER_BORDER,
             red_border: RED_BORDER,
         }
@@ -76,12 +76,12 @@ impl Palette {
 
     pub fn light(vibrant: bool) -> Self {
         let canvas = if vibrant {
-            Color32::from_rgba_unmultiplied(0xF5, 0xF7, 0xFA, 218)
+            Color32::from_rgba_unmultiplied(0xF6, 0xF8, 0xFC, 182)
         } else {
             Color32::from_rgb(0xF2, 0xF4, 0xF8)
         };
         let card_bg = if vibrant {
-            Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 206)
+            Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 166)
         } else {
             Color32::WHITE
         };
@@ -89,11 +89,11 @@ impl Palette {
             dark: false,
             canvas,
             card_bg,
-            card_bg_elevated: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            card_border: Color32::from_rgba_unmultiplied(0x0F, 0x17, 0x2A, 22),
-            hairline: Color32::from_rgba_unmultiplied(0x0F, 0x17, 0x2A, 32),
-            track_bg: Color32::from_rgb(0xE2, 0xE8, 0xF0),
-            toggle_off: Color32::from_rgb(0xCB, 0xD5, 0xE1),
+            card_bg_elevated: Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 240),
+            card_border: Color32::from_rgba_unmultiplied(0x0F, 0x17, 0x2A, 24),
+            hairline: Color32::from_rgba_unmultiplied(0x0F, 0x17, 0x2A, 38),
+            track_bg: Color32::from_rgba_unmultiplied(0x0F, 0x17, 0x2A, 20),
+            toggle_off: Color32::from_rgba_unmultiplied(0x0F, 0x17, 0x2A, 38),
             text_primary: Color32::from_rgb(0x0F, 0x17, 0x2A),
             text_secondary: Color32::from_rgb(0x47, 0x55, 0x69),
             text_muted: Color32::from_rgb(0x64, 0x74, 0x8B),
@@ -260,10 +260,10 @@ pub fn draw_popover_arrow(painter: &egui::Painter, body_rect: Rect, arrow_x: f32
     );
 }
 
-/// Renders a rounded card group with a crisp 1 px hairline border.
+/// Renders a rounded card group with a crisp hairline border and subtle glass top specular edge.
 pub fn card(ui: &mut Ui, border_color: Color32, add_contents: impl FnOnce(&mut Ui)) {
     let p = palette(ui.ctx());
-    Frame::new()
+    let resp = Frame::new()
         .fill(p.card_bg)
         .stroke(Stroke::new(1.0, border_color))
         .corner_radius(CornerRadius::same(12))
@@ -272,6 +272,18 @@ pub fn card(ui: &mut Ui, border_color: Color32, add_contents: impl FnOnce(&mut U
             ui.set_width(ui.available_width());
             add_contents(ui);
         });
+    // Subtle top-edge specular sheen evoking Liquid Glass.
+    let top_rect = resp.response.rect;
+    let sheen = if p.dark {
+        Color32::from_white_alpha(26)
+    } else {
+        Color32::from_white_alpha(180)
+    };
+    ui.painter().hline(
+        (top_rect.left() + 12.0)..=(top_rect.right() - 12.0),
+        top_rect.top() + 0.75,
+        Stroke::new(1.0, sheen),
+    );
 }
 
 /// Draws a subtle card-internal horizontal hairline divider.
@@ -321,6 +333,93 @@ pub fn soft_button(ui: &mut Ui, label: &str, accent: Color32) -> Response {
     }
     painter.galley(rect.center() - galley.size() * 0.5, galley, p.text_primary);
     resp
+}
+
+/// Renders a crisp monochrome vector Settings gear button (never blurry emoji).
+pub fn gear_button(ui: &mut Ui, accessible_label: &str, active: bool) -> Response {
+    let p = palette(ui.ctx());
+    let size = vec2(26.0, 24.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    resp.widget_info(|| WidgetInfo::selected(Role::Button, true, active, accessible_label));
+    let bg = if active {
+        BLUE.gamma_multiply(0.22)
+    } else if resp.hovered() {
+        p.card_bg_elevated
+    } else {
+        Color32::TRANSPARENT
+    };
+    let border = if active {
+        BLUE.gamma_multiply(0.55)
+    } else if resp.hovered() {
+        p.hairline
+    } else {
+        Color32::TRANSPARENT
+    };
+    let fg = if active {
+        BLUE
+    } else if resp.hovered() {
+        p.text_primary
+    } else {
+        p.text_secondary
+    };
+    let painter = ui.painter();
+    let r = CornerRadius::same(6);
+    painter.rect_filled(rect, r, bg);
+    painter.rect_stroke(rect, r, Stroke::new(1.0, border), StrokeKind::Inside);
+
+    // Draw an 8-tooth vector gear centered at `rect.center()`.
+    let c = rect.center();
+    let ring_r = 4.6_f32;
+    let tooth_in = 5.4_f32;
+    let tooth_out = 7.0_f32;
+    for i in 0..8 {
+        let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
+        let dir = vec2(angle.cos(), angle.sin());
+        painter.line_segment(
+            [c + dir * tooth_in, c + dir * tooth_out],
+            Stroke::new(1.8, fg),
+        );
+    }
+    painter.circle_stroke(c, ring_r, Stroke::new(1.6, fg));
+    painter.circle_stroke(c, 1.9, Stroke::new(1.2, fg));
+
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.on_hover_text(accessible_label)
+}
+
+/// Renders a crisp monochrome vector Back chevron button.
+pub fn back_button(ui: &mut Ui, accessible_label: &str) -> Response {
+    let p = palette(ui.ctx());
+    let size = vec2(24.0, 24.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, accessible_label));
+    let bg = if resp.hovered() {
+        p.card_bg_elevated
+    } else {
+        Color32::TRANSPARENT
+    };
+    let fg = if resp.hovered() {
+        p.text_primary
+    } else {
+        p.text_secondary
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(6), bg);
+    let c = rect.center();
+    painter.line_segment(
+        [c + vec2(2.0, -4.5), c + vec2(-2.5, 0.0)],
+        Stroke::new(1.8, fg),
+    );
+    painter.line_segment(
+        [c + vec2(-2.5, 0.0), c + vec2(2.0, 4.5)],
+        Stroke::new(1.8, fg),
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.on_hover_text(accessible_label)
 }
 
 /// Renders an icon-only compact circular button (e.g. Settings gear / Back chevron).
@@ -470,6 +569,124 @@ pub fn pill_toggle_a11y(
     painter.circle_filled(knob_center, knob_r, knob_col);
 
     resp
+}
+
+/// Renders a segmented control where `current = None` draws no active thumb (honest `Custom` state).
+pub fn segmented_control_optional<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id_salt: &str,
+    current: &mut Option<T>,
+    options: &[(T, &str, &str)],
+    height: f32,
+    width: f32,
+    enabled: bool,
+) -> bool {
+    if options.is_empty() {
+        return false;
+    }
+
+    let p = palette(ui.ctx());
+    let (outer, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let seg_count = options.len();
+    let pad = 2.0;
+    let seg_w = (outer.width() - pad * 2.0) / seg_count as f32;
+    let outer_radius = CornerRadius::same((height * 0.5).min(8.0).round() as u8);
+    let inner_radius = CornerRadius::same(((height - pad * 2.0) * 0.5).min(6.0).round() as u8);
+
+    let painter = ui.painter();
+    painter.rect_filled(
+        outer,
+        outer_radius,
+        if enabled {
+            p.track_bg
+        } else {
+            p.track_bg.gamma_multiply(0.55)
+        },
+    );
+    painter.rect_stroke(
+        outer,
+        outer_radius,
+        Stroke::new(1.0, p.card_border),
+        StrokeKind::Inside,
+    );
+
+    let active_idx = current.and_then(|cur| options.iter().position(|(val, _, _)| *val == cur));
+    let anim_id = ui.make_persistent_id(id_salt);
+    if let Some(idx) = active_idx {
+        let anim_pos = ui.ctx().animate_value_with_time(anim_id, idx as f32, 0.14);
+        let thumb_rect = Rect::from_min_size(
+            pos2(outer.left() + pad + anim_pos * seg_w, outer.top() + pad),
+            vec2(seg_w, height - pad * 2.0),
+        );
+        painter.rect_filled(
+            thumb_rect,
+            inner_radius,
+            if enabled {
+                p.card_bg_elevated
+            } else {
+                p.card_bg_elevated.gamma_multiply(0.45)
+            },
+        );
+        painter.rect_stroke(
+            thumb_rect,
+            inner_radius,
+            Stroke::new(
+                1.0,
+                if p.dark {
+                    Color32::from_white_alpha(if enabled { 34 } else { 10 })
+                } else {
+                    p.hairline
+                },
+            ),
+            StrokeKind::Inside,
+        );
+    }
+
+    let mut changed = false;
+    for (idx, (val, label, tooltip)) in options.iter().enumerate() {
+        let seg_rect = Rect::from_min_size(
+            pos2(outer.left() + pad + idx as f32 * seg_w, outer.top() + pad),
+            vec2(seg_w, height - pad * 2.0),
+        );
+        let sense = if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let resp = ui.interact(seg_rect, anim_id.with(idx), sense);
+        let is_selected = active_idx == Some(idx);
+        resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, is_selected, label));
+
+        let text_color = if !enabled {
+            p.text_muted.gamma_multiply(0.55)
+        } else if is_selected {
+            p.text_primary
+        } else if resp.hovered() {
+            p.text_primary.gamma_multiply(0.88)
+        } else {
+            p.text_secondary
+        };
+
+        painter.text(
+            seg_rect.center(),
+            Align2::CENTER_CENTER,
+            *label,
+            FontId::proportional(11.5),
+            text_color,
+        );
+
+        let resp = if tooltip.is_empty() {
+            resp
+        } else {
+            resp.on_hover_text(*tooltip)
+        };
+        if enabled && resp.clicked() && !is_selected {
+            *current = Some(*val);
+            changed = true;
+        }
+    }
+
+    changed
 }
 
 /// Renders a crisp macOS segmented pill control with a smooth sliding thumb.
@@ -811,25 +1028,30 @@ pub fn capsule_slider_a11y(
     }
 }
 
-/// Renders a clickable keyboard shortcut keycap badge (`⌃⌥B`) with activation pulse.
+/// Renders a clickable keyboard shortcut keycap badge (`⌃⌥B`) with crisp bevel and activation pulse.
 pub fn keycap(ui: &mut Ui, label: &str, pulse: f32) -> Response {
     let p = palette(ui.ctx());
     let pulse_t = pulse.clamp(0.0, 1.0);
     let galley =
         ui.painter()
-            .layout_no_wrap(label.to_owned(), FontId::monospace(10.5), p.text_secondary);
-    let size = vec2(galley.size().x + 12.0, 20.0);
+            .layout_no_wrap(label.to_owned(), FontId::monospace(10.5), p.text_primary);
+    let size = vec2(galley.size().x + 14.0, 21.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     resp.widget_info(|| {
         WidgetInfo::labeled(Role::Button, true, format!("Toggle bypass ({label})"))
     });
-    let base_bg = if resp.hovered() {
-        p.card_bg_elevated
+    let resting_bg = if p.dark {
+        Color32::from_white_alpha(if resp.hovered() { 34 } else { 20 })
     } else {
-        p.card_bg_elevated.gamma_multiply(0.85)
+        Color32::from_black_alpha(if resp.hovered() { 22 } else { 12 })
     };
-    let bg = lerp_color(base_bg, EMERALD.gamma_multiply(0.35), pulse_t);
-    let border = lerp_color(p.hairline, EMERALD, pulse_t);
+    let resting_border = if p.dark {
+        Color32::from_white_alpha(if resp.hovered() { 70 } else { 44 })
+    } else {
+        Color32::from_black_alpha(if resp.hovered() { 55 } else { 32 })
+    };
+    let bg = lerp_color(resting_bg, EMERALD.gamma_multiply(0.38), pulse_t);
+    let border = lerp_color(resting_border, EMERALD, pulse_t);
     let text_col = lerp_color(
         if resp.hovered() {
             p.text_primary
@@ -844,6 +1066,12 @@ pub fn keycap(ui: &mut Ui, label: &str, pulse: f32) -> Response {
     let radius = CornerRadius::same(5);
     painter.rect_filled(rect, radius, bg);
     painter.rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
+    // Subtle lower keycap lip for physical depth.
+    painter.hline(
+        (rect.left() + 4.0)..=(rect.right() - 4.0),
+        rect.bottom() - 1.5,
+        Stroke::new(1.0, Color32::from_black_alpha(if p.dark { 70 } else { 20 })),
+    );
     painter.galley(rect.center() - galley.size() * 0.5, galley, text_col);
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -950,12 +1178,17 @@ pub fn draw_dual_suppression_meter(
 
         painter.rect_filled(bar_rect, radius, p.track_bg);
 
-        // Translucent raw-input ghost bar behind cleaned output.
+        // Translucent raw-input ghost bar behind cleaned output (shows noise removed!).
         let in_frac = to_fraction(in_rms_db);
         if in_frac > 0.0 {
             let ghost_w = (bar_rect.width() * in_frac).max(3.0);
             let ghost_rect = Rect::from_min_size(bar_rect.min, vec2(ghost_w, bar_rect.height()));
-            painter.rect_filled(ghost_rect, radius, SLATE_INPUT.gamma_multiply(0.35));
+            let ghost_col = if p.dark {
+                Color32::from_white_alpha(62)
+            } else {
+                SLATE_INPUT.gamma_multiply(0.32)
+            };
+            painter.rect_filled(ghost_rect, radius, ghost_col);
         }
 
         // Foreground cleaned output bar.
