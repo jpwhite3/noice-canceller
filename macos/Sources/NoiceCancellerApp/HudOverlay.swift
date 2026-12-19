@@ -9,6 +9,8 @@ enum HudNotice: Equatable {
     case lowPowerAutoBattery
     case fullQualityOn
     case fullQualityAutoAC
+    case callStarted(lowPower: Bool)
+    case micSwitched(name: String)
 
     var title: String {
         switch self {
@@ -19,6 +21,8 @@ enum HudNotice: Equatable {
         case .lowPowerAutoBattery: return "Low Power · Battery"
         case .fullQualityOn: return "Full Quality On"
         case .fullQualityAutoAC: return "Full Quality · AC"
+        case .callStarted(let lp): return lp ? "On Call · Low Power" : "On Call · Cleaning"
+        case .micSwitched(let name): return "Mic · \(name)"
         }
     }
 
@@ -27,6 +31,8 @@ enum HudNotice: Equatable {
         case .noiseCleanupOn, .fullQualityOn, .fullQualityAutoAC: return "waveform"
         case .bypassed, .rawAB: return "waveform.slash"
         case .lowPowerOn, .lowPowerAutoBattery: return "waveform.low"
+        case .callStarted(let lp): return lp ? "waveform.low" : "waveform"
+        case .micSwitched: return "mic.fill"
         }
     }
 
@@ -35,6 +41,8 @@ enum HudNotice: Equatable {
         case .noiseCleanupOn, .fullQualityOn, .fullQualityAutoAC: return .green
         case .bypassed, .rawAB: return .orange
         case .lowPowerOn, .lowPowerAutoBattery: return .blue
+        case .callStarted(let lp): return lp ? .blue : .green
+        case .micSwitched: return .primary
         }
     }
 
@@ -94,7 +102,7 @@ final class HudOverlay {
         if let screen = activeScreenForCursor() {
             let visible = screen.visibleFrame
             let x = visible.origin.x + (visible.width - size.width) * 0.5
-            let y = visible.maxY - size.height - 10
+            let y = visible.maxY - size.height - 6
             win.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
         }
 

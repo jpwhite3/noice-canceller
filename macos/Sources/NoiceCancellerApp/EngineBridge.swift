@@ -70,6 +70,7 @@ final class EngineBridge {
     @ObservationIgnored private var hotkeyHoldEnteredAB: Bool = false
     @ObservationIgnored private var bypassBeforeHold: Bool = false
     @ObservationIgnored private var lastSharedSnapshot: SharedControlSnapshot?
+    @ObservationIgnored private var lastAnnouncedInputID: String?
     @ObservationIgnored let hud = HudOverlay()
 
     static weak var shared: EngineBridge?
@@ -361,8 +362,17 @@ final class EngineBridge {
         }
     }
 
+    /// Single lock-free atomic meter read used by the adaptive menu-bar icon animator.
+    func quickMeters() -> LiveMeters {
+        handleBox?.meters() ?? LiveMeters()
+    }
+
     private func handleVirtualMicInUse(_ inUse: Bool) {
+        let wasInUse = isVirtualMicInUse
         isVirtualMicInUse = inUse
+        if !wasInUse && inUse && isActive {
+            hud.show(.callStarted(lowPower: snapshot.lowPower))
+        }
         publishSharedStateIfChanged()
     }
 
@@ -451,6 +461,15 @@ final class EngineBridge {
     // MARK: - Snapshot Sync
 
     private func applySnapshot(_ decoded: EngineSnapshot) {
+        let prevInput = lastAnnouncedInputID
+        if let nextID = decoded.selectedInputID, nextID != prevInput {
+            lastAnnouncedInputID = nextID
+            // Announce hot-swapped mics via Dynamic Island pill (skip initial boot).
+            if prevInput != nil, let dev = decoded.inputs.first(where: { $0.id == nextID }) {
+                let short = dev.name.count > 24 ? String(dev.name.prefix(23)) + "…" : dev.name
+                hud.show(.micSwitched(name: short))
+            }
+        }
         snapshot = decoded
         publishSharedStateIfChanged()
     }

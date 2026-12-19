@@ -18,7 +18,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
     private var contextMenu: NSMenu?
-    private var statusUpdateTimer: Timer?
+    private var iconTimer: Timer?
+    private var animPhase: CGFloat = 0
+    private var lastRenderedMode: MenuBarIconMode?
+    private var currentTickInterval: TimeInterval = 0.45
 
     private var statusMenuItem: NSMenuItem?
     private var bypassMenuItem: NSMenuItem?
@@ -50,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentSize = NSSize(width: 348, height: 390)
         self.popover = popover
 
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let item = NSStatusBar.system.statusItem(withLength: 28)
         if let button = item.button {
             button.target = self
             button.action = #selector(handleStatusButtonClick(_:))
@@ -61,17 +64,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         self.contextMenu = buildContextMenu()
 
         updateStatusItemAppearance()
-        statusUpdateTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+        scheduleIconTimer(interval: 0.45)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        iconTimer?.invalidate()
+        iconTimer = nil
+        bridge?.shutdown()
+    }
+
+    private func scheduleIconTimer(interval: TimeInterval) {
+        guard iconTimer == nil || abs(currentTickInterval - interval) > 0.02 else { return }
+        iconTimer?.invalidate()
+        currentTickInterval = interval
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.updateStatusItemAppearance()
             }
         }
-    }
-
-    func applicationWillTerminate(_ notification: Notification) {
-        statusUpdateTimer?.invalidate()
-        statusUpdateTimer = nil
-        bridge?.shutdown()
+        RunLoop.main.add(timer, forMode: .common)
+        iconTimer = timer
     }
 
     @objc private func handleStatusButtonClick(_ sender: NSStatusBarButton) {
@@ -120,36 +132,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func updateStatusItemAppearance() {
         guard let bridge, let button = statusItem?.button else { return }
 
-        let symbolName = bridge.menuBarSymbol
-        let tint: NSColor = {
+        let iconMode: MenuBarIconMode = {
             switch bridge.snapshot.status {
-            case "driver_missing", "error": return .systemRed
-            case "bypassed": return .systemOrange
-            case "active":
-                guard bridge.isLiveCall else { return .labelColor }
-                return bridge.snapshot.lowPower ? .systemBlue : .systemGreen
-            default: return .labelColor
+            case "driver_missing", "error": return .error
+            case "bypassed": return .bypassed
+            case "active": return bridge.snapshot.lowPower ? .lowPower : .fullQuality
+            default: return .fullQuality
             }
         }()
 
-        let isTemplate = (bridge.snapshot.status == "active" && !bridge.isLiveCall)
-        if let base = NSImage(systemSymbolName: symbolName, accessibilityDescription: "NoiceCanceller") {
-            let config: NSImage.SymbolConfiguration
-            if isTemplate {
-                config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-                base.isTemplate = true
-                button.image = base.withSymbolConfiguration(config)
-            } else {
-                config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-                    .applying(.init(paletteColors: [tint]))
-                let colored = base.withSymbolConfiguration(config)
-                colored?.isTemplate = false
-                button.image = colored
-            }
-        }
-        button.toolTip = "NoiceCanceller: \(bridge.statusSubtitle)"
+        let m = bridge.quickMeters()
+        let rawNorm: CGFloat = m.outputRMSDB.isFinite
+            ? CGFloat(max(0, min(1, (m.outputRMSDB + 52) / 46)))
+            : 0
+        let isSpeaking = rawNorm > 0.08
+        let isLive = bridge.isLiveCall || (bridge.isActive && isSpeaking)
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
-        statusMenuItem?.title = "NoiceCanceller — \(bridge.statusSubtitle)"
+        // Adaptive cadence: smooth 12 fps while voice/call is live, calm ~2.2 fps breathing at rest.
+        let desiredInterval: TimeInterval
+        if reduceMotion || iconMode == .error || iconMode == .bypassed {
+            desiredInterval = 0.60
+        } else if isLive {
+            desiredInterval = 0.085
+        } else {
+            desiredInterval = 0.45
+        }
+        animPhase += CGFloat(desiredInterval) * (isLive ? 2.1 : 1.0)
+        scheduleIconTimer(interval: desiredInterval)
+
+        button.image = MenuBarIconRenderer.render(
+            mode: iconMode,
+            levelNorm: rawNorm,
+            phase: animPhase,
+            isLive: isLive,
+            reduceMotion: reduceMotion
+        )
+        lastRenderedMode = iconMode
+
+        let cutSuffix = (bridge.isActive && m.suppressionDB >= 2.0)
+            ? " · −\(Int(m.suppressionDB.rounded())) dB"
+            : ""
+        button.toolTip = "NoiceCanceller: \(bridge.statusSubtitle)\(cutSuffix)"
+
+        statusMenuItem?.title = "NoiceCanceller — \(bridge.statusSubtitle)\(cutSuffix)"
         bypassMenuItem?.isEnabled = bridge.canToggleBypass
         bypassMenuItem?.title = bridge.snapshot.bypass
             ? "Resume Noise Cleanup (\(SharedIPC.bypassShortcutLabel))"

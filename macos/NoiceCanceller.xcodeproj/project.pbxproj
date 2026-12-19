@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0C9FAC760BEF6622A33E09D8 /* MenuBarIconRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 494C9E40E96C23CCB414484F /* MenuBarIconRenderer.swift */; };
 		095972EC2F2341037A6E8E15 /* ServiceManagement.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6DB7B873E84B53FD8B735E21 /* ServiceManagement.framework */; };
 		17ABC8B7EF43C1EF8A909321 /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 25AC56754672FE8BA5A15E5F /* Carbon.framework */; };
 		17FFB6BE1EE52CD15E3190CB /* NoiceCancellerControlsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92061F016C8E4B76B0E2B2C6 /* NoiceCancellerControlsBundle.swift */; };
@@ -65,6 +66,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		494C9E40E96C23CCB414484F /* MenuBarIconRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MenuBarIconRenderer.swift"; path = "Sources/NoiceCancellerApp/MenuBarIconRenderer.swift"; sourceTree = SOURCE_ROOT; };
 		062D32B5997A3D6205553427 /* IOKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOKit.framework; path = System/Library/Frameworks/IOKit.framework; sourceTree = SDKROOT; };
 		1C8D0748589EE50CACB5CB21 /* NoiceCancellerApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NoiceCancellerApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2323BB30B4CB117EC9B8DA97 /* libnoice_engine.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libnoice_engine.a; path = ../target/release/libnoice_engine.a; sourceTree = SOURCE_ROOT; };
