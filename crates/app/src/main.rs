@@ -2,6 +2,7 @@
 
 pub mod controller;
 pub mod hotkey;
+pub mod hud;
 pub mod profiles;
 pub mod tray;
 pub mod ui;
@@ -14,6 +15,7 @@ use eframe::egui;
 
 use crate::controller::AppController;
 use crate::hotkey::BypassHotkey;
+use crate::hud::BypassHud;
 use crate::profiles::ProfileStore;
 use crate::tray::{popover_origin_at_cursor, TrayEvent, TrayHandle};
 
@@ -31,6 +33,9 @@ struct NoiceCancellerApp {
     bypass_hotkey: Option<BypassHotkey>,
     hotkey_init_attempted: bool,
     hotkey_error: Option<String>,
+    hud: Option<BypassHud>,
+    hud_init_attempted: bool,
+    last_bypass: bool,
     window_visible: bool,
     initial_hide_pending: bool,
     opened_at: Option<Instant>,
@@ -45,6 +50,7 @@ impl NoiceCancellerApp {
         cc.egui_ctx
             .send_viewport_cmd(egui::ViewportCommand::Visible(false));
         let controller = AppController::new(ProfileStore::default_path());
+        let last_bypass = controller.current_params().bypass;
         Self {
             controller,
             ui_state: ui::StudioUiState::default(),
@@ -54,6 +60,9 @@ impl NoiceCancellerApp {
             bypass_hotkey: None,
             hotkey_init_attempted: false,
             hotkey_error: None,
+            hud: None,
+            hud_init_attempted: false,
+            last_bypass,
             window_visible: false,
             initial_hide_pending: true,
             opened_at: None,
@@ -87,6 +96,14 @@ impl NoiceCancellerApp {
             Ok(hotkey) => self.bypass_hotkey = Some(hotkey),
             Err(err) => self.hotkey_error = Some(err),
         }
+    }
+
+    fn ensure_hud(&mut self) {
+        if self.hud_init_attempted {
+            return;
+        }
+        self.hud_init_attempted = true;
+        self.hud = BypassHud::new();
     }
 
     fn ensure_tray(&mut self, ctx: &egui::Context) {
@@ -148,9 +165,10 @@ impl NoiceCancellerApp {
 
 impl eframe::App for NoiceCancellerApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // On macOS, tray-icon and global-hotkey must initialize on the main thread after startup.
+        // On macOS, tray-icon, global-hotkey, and the HUD panel initialize on the main thread.
         self.ensure_tray(ctx);
         self.ensure_hotkey();
+        self.ensure_hud();
 
         self.controller.tick();
         self.handle_tray_events(ctx);
@@ -164,6 +182,16 @@ impl eframe::App for NoiceCancellerApp {
             self.controller.set_bypass(next_bypass);
             self.ui_state.trigger_hotkey_pulse();
         }
+
+        // Show top-center Dynamic Island HUD pill whenever bypass flips from any control.
+        let current_bypass = self.controller.current_params().bypass;
+        if current_bypass != self.last_bypass {
+            self.last_bypass = current_bypass;
+            if let Some(hud) = self.hud.as_mut() {
+                hud.show(!current_bypass);
+            }
+        }
+        let hud_active = self.hud.as_mut().is_some_and(BypassHud::tick);
 
         if let Some(tray) = self.tray.as_mut() {
             tray.update_status(self.controller.status());
@@ -193,7 +221,7 @@ impl eframe::App for NoiceCancellerApp {
             }
         }
 
-        let interval = if self.window_visible {
+        let interval = if self.window_visible || hud_active {
             VISIBLE_POLL_INTERVAL
         } else {
             HIDDEN_POLL_INTERVAL
