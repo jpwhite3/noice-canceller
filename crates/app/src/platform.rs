@@ -120,7 +120,8 @@ mod imp {
         }
     }
 
-    /// Inserts a native `NSVisualEffectView` popover material behind the `egui` surface.
+    /// Inserts a native `NSVisualEffectView` popover material as a sibling **behind**
+    /// winit's `contentView` so it never paints over the `egui` Metal surface.
     ///
     /// Returns `true` if native vibrancy is active for the popover window.
     pub fn apply_popover_vibrancy(window_title: &str) -> bool {
@@ -140,20 +141,26 @@ mod imp {
         let Some(content_view) = window.contentView() else {
             return false;
         };
+        // CRITICAL: Adding `NSVisualEffectView` as a subview of `content_view` puts it
+        // *above* winit's CAMetalLayer, hiding the entire UI. It must live on `superview`
+        // as a sibling ordered strictly `Below` `content_view`.
+        let Some(superview) = (unsafe { content_view.superview() }) else {
+            return false;
+        };
 
-        // Avoid adding duplicate visual-effect views on repeated checks.
-        let subviews = content_view.subviews();
         let tag = NSString::from_str("NoiceCancellerVibrancy");
-        for view in subviews.iter() {
+        let mut frame = content_view.frame();
+        // Leave the top 7 pt transparent strip clear so vibrancy aligns with the rounded card below the chevron.
+        frame.size.height = (frame.size.height - 7.0).max(0.0);
+
+        for view in superview.subviews().iter() {
             if view.identifier().is_some_and(|id| id == tag) {
+                view.setFrame(frame);
                 return true;
             }
         }
 
-        let mut bounds = content_view.bounds();
-        // Leave the top 7 pt transparent strip clear so vibrancy aligns with the rounded card below the chevron.
-        bounds.size.height = (bounds.size.height - 7.0).max(0.0);
-        let effect = NSVisualEffectView::initWithFrame(mtm.alloc::<NSVisualEffectView>(), bounds);
+        let effect = NSVisualEffectView::initWithFrame(mtm.alloc::<NSVisualEffectView>(), frame);
         effect.setIdentifier(Some(&tag));
         effect.setMaterial(NSVisualEffectMaterial::Popover);
         effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
@@ -169,10 +176,10 @@ mod imp {
         }
 
         let effect_view: &NSView = &effect;
-        content_view.addSubview_positioned_relativeTo(
+        superview.addSubview_positioned_relativeTo(
             effect_view,
             NSWindowOrderingMode::Below,
-            None,
+            Some(&content_view),
         );
         true
     }

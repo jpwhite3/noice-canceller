@@ -45,7 +45,6 @@ struct NoiceCancellerApp {
     last_low_power: bool,
     last_on_battery: bool,
     last_dark_mode: bool,
-    vibrancy_attempted: bool,
     last_height: f32,
     window_visible: bool,
     initial_hide_pending: bool,
@@ -81,7 +80,6 @@ impl NoiceCancellerApp {
             last_low_power,
             last_on_battery,
             last_dark_mode: dark,
-            vibrancy_attempted: false,
             last_height: ui::WINDOW_HEIGHT,
             window_visible: false,
             initial_hide_pending: true,
@@ -100,12 +98,7 @@ impl NoiceCancellerApp {
             )));
         }
         let dark = platform::is_dark_mode();
-        let vibrant = if !self.vibrancy_attempted {
-            self.vibrancy_attempted = true;
-            platform::apply_popover_vibrancy(branding::APP_NAME)
-        } else {
-            self.ui_state.vibrant && !platform::reduce_transparency()
-        };
+        let vibrant = platform::apply_popover_vibrancy(branding::APP_NAME);
         if dark != self.last_dark_mode || vibrant != self.ui_state.vibrant {
             self.last_dark_mode = dark;
             self.ui_state.vibrant = vibrant;
@@ -368,6 +361,9 @@ impl eframe::App for NoiceCancellerApp {
                                 ui::WINDOW_WIDTH,
                                 target_h,
                             )));
+                        if self.ui_state.vibrant {
+                            let _ = platform::apply_popover_vibrancy(branding::APP_NAME);
+                        }
                     }
                     if outcome.quit {
                         self.quitting = true;
