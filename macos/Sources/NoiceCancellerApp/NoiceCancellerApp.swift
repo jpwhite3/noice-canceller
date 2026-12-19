@@ -109,10 +109,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func resizePopover(to preferred: CGSize) {
         guard let popover else { return }
-        let maxHeight = (NSScreen.main?.visibleFrame.height ?? 760) - 80
-        let clampedH = min(max(preferred.height, 260), min(maxHeight, 640))
-        let target = NSSize(width: 348, height: clampedH)
-        if abs(popover.contentSize.height - target.height) > 1.5 {
+        let maxHeight = (NSScreen.main?.visibleFrame.height ?? 900) - 60
+        let clampedH = min(max(preferred.height, 260), maxHeight)
+        let target = NSSize(width: 356, height: clampedH)
+        if abs(popover.contentSize.height - target.height) > 1.0 || abs(popover.contentSize.width - target.width) > 1.0 {
             popover.contentSize = target
         }
     }

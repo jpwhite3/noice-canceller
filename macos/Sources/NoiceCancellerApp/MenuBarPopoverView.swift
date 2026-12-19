@@ -4,6 +4,7 @@ struct MenuBarPopoverView: View {
     @Bindable var bridge: EngineBridge
     var onRequestResize: ((CGSize) -> Void)? = nil
     var onQuit: (() -> Void)? = nil
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showFineTune = false
     @State private var scrollContentHeight: CGFloat = 310
     @State private var launchAtLogin = SystemObservers.launchAtLoginEnabled
@@ -18,40 +19,42 @@ struct MenuBarPopoverView: View {
         }
     }
 
+    private var maxPanelContentHeight: CGFloat {
+        let screenH = NSScreen.main?.visibleFrame.height ?? 900
+        // Let the popover fit all cards cleanly with zero scrollbar unless genuinely taller than the screen.
+        return max(360, screenH - 180)
+    }
+
+    private var needsScroll: Bool {
+        scrollContentHeight > maxPanelContentHeight
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             headerRow
 
-            ScrollView(.vertical) {
-                VStack(spacing: 10) {
-                    if bridge.activeView == .main {
-                        mainContent
-                    } else {
-                        settingsContent
+            Group {
+                if needsScroll {
+                    ScrollView(.vertical) {
+                        popoverBodyStack
                     }
+                    .scrollIndicators(.automatic)
+                    .frame(height: maxPanelContentHeight)
+                } else {
+                    popoverBodyStack
                 }
-                .frame(maxWidth: .infinity)
-                .background(
-                    GeometryReader { innerGeo in
-                        Color.clear
-                            .onAppear { scrollContentHeight = innerGeo.size.height }
-                            .onChange(of: innerGeo.size.height) { _, h in
-                                if abs(h - scrollContentHeight) > 1.0 {
-                                    scrollContentHeight = h
-                                }
-                            }
-                    }
-                )
             }
-            .scrollIndicators(scrollContentHeight > 490 ? .visible : .hidden)
-            .frame(height: min(max(scrollContentHeight, 210), 490))
 
             Divider().opacity(0.45)
 
             footerRow
         }
         .padding(14)
-        .frame(width: 348)
+        .frame(width: 356)
+        .background(
+            // Subtle legibility scrim preserves Liquid Glass refraction while keeping text crisp on vibrant wallpapers.
+            (colorScheme == .dark ? Color.black.opacity(0.28) : Color.white.opacity(0.32))
+        )
         .fixedSize(horizontal: true, vertical: true)
         .background(
             GeometryReader { geo in
@@ -70,6 +73,28 @@ struct MenuBarPopoverView: View {
             bridge.setPopoverVisible(false)
             bridge.endHoldToAB()
         }
+    }
+
+    private var popoverBodyStack: some View {
+        VStack(spacing: 10) {
+            if bridge.activeView == .main {
+                mainContent
+            } else {
+                settingsContent
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .background(
+            GeometryReader { innerGeo in
+                Color.clear
+                    .onAppear { scrollContentHeight = innerGeo.size.height }
+                    .onChange(of: innerGeo.size.height) { _, h in
+                        if abs(h - scrollContentHeight) > 1.0 {
+                            scrollContentHeight = h
+                        }
+                    }
+            }
+        )
     }
 
     // MARK: - Header
@@ -98,24 +123,30 @@ struct MenuBarPopoverView: View {
                 }
                 Spacer()
             } else {
-                // Status emblem
+                // High-contrast status emblem (crisp white SF Symbol inside solid tinted badge).
                 ZStack {
                     Circle()
-                        .fill(accentColor.opacity(0.18))
+                        .fill(accentColor.gradient)
                         .frame(width: 32, height: 32)
+                        .shadow(color: accentColor.opacity(0.35), radius: 6, y: 2)
                     Image(systemName: bridge.menuBarSymbol)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(accentColor)
+                        .foregroundStyle(.white)
                         .symbolEffect(.pulse, isActive: bridge.isLiveCall)
                 }
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("NoiceCanceller")
                         .font(.system(size: 15, weight: .semibold))
-                    Text(bridge.statusSubtitle)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(accentColor)
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(accentColor)
+                            .frame(width: 6, height: 6)
+                        Text(bridge.statusSubtitle)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.primary.opacity(0.88))
+                            .lineLimit(1)
+                    }
                 }
 
                 Spacer()
@@ -428,8 +459,8 @@ struct MenuBarPopoverView: View {
                             Text("Low Power")
                                 .font(.system(size: 12))
                             Text(lowPowerSubtitle)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(bridge.snapshot.lowPower ? Color.blue : Color.secondary)
+                                .font(.system(size: 10.5, weight: bridge.snapshot.lowPower ? .medium : .regular))
+                                .foregroundStyle(bridge.snapshot.lowPower ? Color.primary.opacity(0.82) : Color.secondary)
                         }
                         Spacer()
                         Picker("Low Power", selection: Binding(
@@ -660,9 +691,9 @@ struct MenuBarPopoverView: View {
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundStyle(.tertiary)
             Spacer()
-            Text("v0.1.0")
+            Text(appVersionLabel)
                 .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary.opacity(0.8))
             Text("·")
                 .foregroundStyle(.tertiary)
             Button("Quit") {
@@ -678,6 +709,12 @@ struct MenuBarPopoverView: View {
             .foregroundStyle(.secondary)
             .keyboardShortcut("q", modifiers: .command)
         }
+    }
+
+    private var appVersionLabel: String {
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        return "v\(ver) (\(build))"
     }
 
     private var defaultInputLabel: String {
