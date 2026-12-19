@@ -156,6 +156,7 @@
 				828148D3889931FDBDBFE444 /* MenuBarPopoverView.swift */,
 				6E1145DD496D4562677CED9B /* NoiceCancellerIntents.swift */,
 				28A7EF4E3F4C3F36F863E87F /* NoiceCancellerApp.swift */,
+				494C9E40E96C23CCB414484F /* MenuBarIconRenderer.swift */,
 				95AB0426FB70A3F4161CB5E9 /* Info.plist */,
 				7D43000837B51DA9081B5932 /* NoiceCancellerApp.entitlements */,
 				376F4B93F7CC09DA0C8D4927 /* AppIcon.icns */,
@@ -316,6 +317,7 @@
 				20B8CA5A38543E77B668BC8A /* MenuBarPopoverView.swift in Sources */,
 				22C7DF4FB049A9E2CFB7E302 /* NoiceCancellerIntents.swift in Sources */,
 				26D6B362E5B4AABBB907867B /* NoiceCancellerApp.swift in Sources */,
+				0C9FAC760BEF6622A33E09D8 /* MenuBarIconRenderer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
