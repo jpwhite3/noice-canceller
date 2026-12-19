@@ -31,15 +31,16 @@ Most free noise gates only mute between words, leaving buzz and fans audible *un
 
 ## Features
 
-- **Low-latency neural noise suppression** — DeepFilterNet3 via `deep-filter-rt` + `tract` (`Low-Latency` ~10 ms default, or `Quality` ~30 ms / ~4× less RAM)
+- **Low-latency neural noise suppression** — DeepFilterNet3 (`Low-Latency` ~10 ms default, `Quality` ~30 ms) + automatic **RNNoise Low Power Mode** on battery / macOS Low Power Mode
+- **Native macOS 27 SwiftUI shell (`v0.2.0`)** — Liquid Glass `NSPopover`, live voice-reactive Retina menu-bar waveform (`waveform.low` blue Low Power indicator), zero-poll CoreAudio/power/active-call listeners, Shortcuts/Siri/Focus Filters, and embedded **Control Center `WidgetKit` extension**
 - **High-pass & 50/60 Hz harmonic hum notch** — `f64`-precision biquad filters for rumble and electrical buzz
 - **Voice Leveler** — noise-floor-guarded compressor, makeup gain, and `-1.0 dBFS` soft limiter
 - **Custom virtual microphone (`NoiceCanceller Mic`)** — 2-channel CoreAudio HAL loopback driver supporting 44.1 / 48 / 88.2 / 96 kHz
 - **Automatic default-input tracking** — follows your macOS default microphone automatically, or pin any specific mic in the dropdown
 - **Per-microphone profiles** — automatically saves and restores DSP settings per mic (with UID-to-name fallback)
-- **Global bypass shortcut (`⌃⌥B`)** — toggle noise cleanup from any app, plus right-click context menu (tracks your cursor across multi-display setups)
-- **Headphone-safe Monitor toggle** — always starts OFF on launch with a feedback warning so you never trigger speaker loops
-- **Zero Electron / zero cloud** — single Rust workspace (`eframe`/`egui` + `cpal` + `rubato` + `ringbuf`), bundled offline models
+- **Tap or Hold `⌃⌥B`** — tap to toggle bypass globally; **hold** (or press-and-hold the waveform) for live orange Raw A/B preview
+- **Headphone-safe Monitor & `Preview 3s`** — always starts OFF on launch with a feedback warning so you never trigger speaker loops
+- **Zero Electron / zero cloud** — pure Rust DSP engine (`audio-engine` + `engine-ffi`) with offline bundled models
 
 ---
 
@@ -47,12 +48,14 @@ Most free noise gates only mute between words, leaving buzz and fans audible *un
 
 ### Option 1: `.pkg` Installer (Recommended)
 
-1. Download `NoiceCanceller-0.1.0-<arch>.pkg` from GitHub Releases (or build it yourself with `./scripts/build-pkg.sh`).
-2. Because v0.1.0 is **ad-hoc signed** (no paid Apple Developer ID notarization yet), right-click the `.pkg` → **Open** (or allow it in **System Settings → Privacy & Security**).
+1. Download `NoiceCanceller-0.2.0-<arch>.pkg` from GitHub Releases (or build it yourself with `./scripts/build-native-pkg.sh`).
+2. Because local/preview builds are **ad-hoc signed** (no paid Apple Developer ID notarization yet), right-click the `.pkg` → **Open** (or allow it in **System Settings → Privacy & Security**).
 3. The installer places:
-   - `NoiceCanceller.app` in `/Applications`
+   - `NoiceCanceller.app` in `/Applications` (with bundled models, `Metadata.appintents`, and `NoiceCancellerControls.appex`)
    - `NoiceCancellerMic.driver` in `/Library/Audio/Plug-Ins/HAL/` (and briefly restarts `coreaudiod` so it appears immediately)
 4. Launch **NoiceCanceller** from `/Applications`, grant microphone access, and pick **`NoiceCanceller Mic`** as your microphone in Zoom, Discord, Google Meet, or OBS.
+
+> **Control Center widgets:** To register the embedded `WidgetKit` extension locally, open `macos/NoiceCanceller.xcodeproj` in Xcode, pick your **Personal Team** (or Developer ID) under **Signing & Capabilities** for both `NoiceCancellerApp` and `NoiceCancellerControls`, enable **App Groups → `group.com.noicecanceller.shared`**, and run once.
 
 ### Uninstall
 
@@ -116,11 +119,16 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 
-# 3. Build standalone app bundle (dist/NoiceCanceller.app)
-./scripts/bundle-macos.sh
+# 3. Build native macOS app bundle (dist/NoiceCancellerNative.app)
+./scripts/bundle-macos-native.sh
 
-# 4. Build full macOS installer (dist/NoiceCanceller-0.1.0-<arch>.pkg)
-./scripts/build-pkg.sh
+# 4. Build full native macOS installer (dist/NoiceCanceller-0.2.0-arm64.pkg)
+./scripts/build-native-pkg.sh
+# (Optional signing for release: APP_SIGN_IDENTITY="Developer ID Application: ..." PKG_SIGN_IDENTITY="Developer ID Installer: ..." ./scripts/build-native-pkg.sh)
+
+# Legacy cross-platform egui app & installer remain available:
+# ./scripts/bundle-macos.sh
+# ./scripts/build-pkg.sh
 ```
 
 ### Offline WAV Tuning CLI
@@ -145,9 +153,16 @@ cargo run --release -p audio-engine --example process_wav -- \
 noice-canceller/
 ├── crates/
 │   ├── audio-engine/    # Cross-platform pure-Rust DSP pipeline, resampling, cpal I/O
+│   ├── engine-ffi/      # Panic-safe C-ABI staticlib (`libnoice_engine.a`) + header
 │   └── app/             # Cross-platform eframe/egui menu-bar app, tray, hotkey, profiles
+├── macos/
+│   ├── NoiceCanceller.xcodeproj/       # Xcode project (host app + ControlWidget .appex)
+│   ├── Package.swift                   # SwiftPM manifest for quick CLI builds
+│   └── Sources/
+│       ├── NoiceCancellerApp/          # Native SwiftUI Liquid Glass shell, observers, AppIntents
+│       └── NoiceCancellerControls/     # WidgetKit Control Center toggle tiles
 ├── driver-macos/        # Renamed GPLv3 BlackHole CoreAudio HAL loopback driver
-├── scripts/             # fetch-models.sh, bundle-macos.sh, build-pkg.sh, uninstall-macos.sh
+├── scripts/             # fetch-models.sh, build-native-pkg.sh, bundle-macos-native.sh, build-pkg.sh, uninstall-macos.sh
 ├── assets/              # App icon (.icns / .png) and GitHub social preview banner
 └── docs/                # Design specs, implementation plans, and marketing launch copy
 ```
