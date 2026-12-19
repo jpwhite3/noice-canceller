@@ -40,6 +40,7 @@ fn pipeline_suppresses_hum_and_preserves_meters() {
         hum_freq: HumFrequency::Hz60,
         voice_boost_pct: 0.0,
         mode: DenoiseMode::LowLatency,
+        low_power: false,
     };
 
     let mut input = [0.0_f32; FRAME_SIZE];
@@ -103,6 +104,7 @@ fn pipeline_bypass_matches_raw_input_after_crossfade() {
         hum_freq: HumFrequency::Hz60,
         voice_boost_pct: 100.0,
         mode: DenoiseMode::LowLatency,
+        low_power: false,
     };
 
     let mut input = [0.0_f32; FRAME_SIZE];
@@ -140,6 +142,7 @@ fn pipeline_bypass_toggle_has_no_step_discontinuity() {
         hum_freq: HumFrequency::Hz60,
         voice_boost_pct: 100.0, // Strong gain difference vs raw input
         mode: DenoiseMode::LowLatency,
+        low_power: false,
     };
     let bypass_params = DspParams {
         bypass: true,
@@ -226,6 +229,7 @@ fn pipeline_mode_switch_is_panic_free_and_finite() {
             hum_freq: HumFrequency::Hz60,
             voice_boost_pct: 50.0,
             mode,
+            low_power: false,
         };
         fill_sum_sines(
             &mut input,
@@ -269,6 +273,7 @@ fn pipeline_sanitizes_nan_input_and_meters_stay_finite() {
         hum_freq: HumFrequency::Hz60,
         voice_boost_pct: 60.0,
         mode: DenoiseMode::LowLatency,
+        low_power: false,
     };
 
     let mut input = [0.0_f32; FRAME_SIZE];
@@ -294,4 +299,68 @@ fn pipeline_sanitizes_nan_input_and_meters_stay_finite() {
     assert!(meters.output_peak.is_finite());
     assert!(meters.input_rms >= 0.0 && meters.input_peak >= 0.0);
     assert!(meters.output_rms >= 0.0 && meters.output_peak >= 0.0);
+}
+
+#[test]
+fn pipeline_full_bypass_skips_denoiser_and_low_power_selects_lightweight_slot() {
+    use audio_engine::denoiser::{Denoiser, DenoiserError};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct CountingDenoiser(Arc<AtomicUsize>);
+    impl Denoiser for CountingDenoiser {
+        fn frame_size(&self) -> usize {
+            FRAME_SIZE
+        }
+        fn latency_samples(&self) -> usize {
+            FRAME_SIZE
+        }
+        fn set_cleanup_pct(&mut self, _pct: f32) {}
+        fn process_frame(
+            &mut self,
+            input: &[f32],
+            output: &mut [f32],
+        ) -> Result<f32, DenoiserError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            output.copy_from_slice(input);
+            Ok(0.0)
+        }
+        fn reset(&mut self) {}
+    }
+
+    let primary_calls = Arc::new(AtomicUsize::new(0));
+    let lp_calls = Arc::new(AtomicUsize::new(0));
+    let mut pipeline = DspPipeline::new(
+        INTERNAL_SAMPLE_RATE as f32,
+        Box::new(CountingDenoiser(Arc::clone(&primary_calls))),
+    );
+    pipeline.set_low_power_denoiser(Some(Box::new(CountingDenoiser(Arc::clone(&lp_calls)))));
+
+    let input = [0.1_f32; FRAME_SIZE];
+    let mut output = [0.0_f32; FRAME_SIZE];
+
+    // Normal active frame uses primary denoiser.
+    let _ = pipeline.process_frame(&input, &mut output, &DspParams::default());
+    assert_eq!(primary_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(lp_calls.load(Ordering::Relaxed), 0);
+
+    // Low-power frame uses lightweight denoiser slot.
+    let lp_params = DspParams {
+        low_power: true,
+        ..DspParams::default()
+    };
+    let _ = pipeline.process_frame(&input, &mut output, &lp_params);
+    assert_eq!(primary_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(lp_calls.load(Ordering::Relaxed), 1);
+
+    // First bypass frame crossfades; second bypass frame skips denoiser completely.
+    let bypass_params = DspParams {
+        bypass: true,
+        ..DspParams::default()
+    };
+    let _ = pipeline.process_frame(&input, &mut output, &bypass_params);
+    let calls_after_fade = primary_calls.load(Ordering::Relaxed);
+    let _ = pipeline.process_frame(&input, &mut output, &bypass_params);
+    assert_eq!(primary_calls.load(Ordering::Relaxed), calls_after_fade);
+    assert_eq!(lp_calls.load(Ordering::Relaxed), 1);
 }

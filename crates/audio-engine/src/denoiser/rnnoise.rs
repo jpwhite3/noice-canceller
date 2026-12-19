@@ -25,6 +25,12 @@ pub struct RnnoiseDenoiser {
 impl RnnoiseDenoiser {
     /// Creates a new RNNoise denoiser initialized with default cleanup strength.
     pub fn new() -> Self {
+        let mut state = DenoiseState::new();
+        // Warm up `nnnoiseless`'s lazy `OnceCell` tables off the real-time thread.
+        let zeros = [0.0_f32; FRAME_SIZE];
+        let mut out = [0.0_f32; FRAME_SIZE];
+        let _ = state.process_frame(&mut out, &zeros);
+        // Re-create clean state after global init (very cheap, zero table rebuild).
         Self {
             state: DenoiseState::new(),
             input_buf: [0.0; FRAME_SIZE],

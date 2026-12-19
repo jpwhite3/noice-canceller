@@ -3,6 +3,7 @@
 pub mod controller;
 pub mod hotkey;
 pub mod hud;
+pub mod power;
 pub mod profiles;
 pub mod tray;
 pub mod ui;
@@ -19,8 +20,11 @@ use crate::hud::BypassHud;
 use crate::profiles::ProfileStore;
 use crate::tray::{popover_origin_at_cursor, TrayEvent, TrayHandle};
 
-const VISIBLE_POLL_INTERVAL: Duration = Duration::from_millis(16);
-const HIDDEN_POLL_INTERVAL: Duration = Duration::from_millis(120);
+const HUD_ANIM_INTERVAL: Duration = Duration::from_millis(16);
+const VISIBLE_POLL_INTERVAL_AC: Duration = Duration::from_millis(25);
+const VISIBLE_POLL_INTERVAL_LOW_POWER: Duration = Duration::from_millis(33);
+const HIDDEN_POLL_INTERVAL_AC: Duration = Duration::from_millis(250);
+const HIDDEN_POLL_INTERVAL_LOW_POWER: Duration = Duration::from_millis(500);
 const AUTO_HIDE_GRACE: Duration = Duration::from_millis(250);
 const REOPEN_SUPPRESS_WINDOW: Duration = Duration::from_millis(250);
 
@@ -221,10 +225,19 @@ impl eframe::App for NoiceCancellerApp {
             }
         }
 
-        let interval = if self.window_visible || hud_active {
-            VISIBLE_POLL_INTERVAL
+        let low_power = self.controller.low_power_active();
+        let interval = if hud_active {
+            HUD_ANIM_INTERVAL
+        } else if self.window_visible {
+            if low_power {
+                VISIBLE_POLL_INTERVAL_LOW_POWER
+            } else {
+                VISIBLE_POLL_INTERVAL_AC
+            }
+        } else if low_power {
+            HIDDEN_POLL_INTERVAL_LOW_POWER
         } else {
-            HIDDEN_POLL_INTERVAL
+            HIDDEN_POLL_INTERVAL_AC
         };
         ctx.request_repaint_after(interval);
     }

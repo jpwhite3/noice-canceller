@@ -42,8 +42,23 @@ const MAX_WORKER_IN_CHUNK: usize = 2_048;
 const WORKER_SCRATCH_CAPACITY: usize = 4_096;
 /// Number of slots in the lock-free monitor-swap command ring buffer.
 const MONITOR_CMD_CAPACITY: usize = 8;
-/// Idle sleep interval on the DSP worker thread when fewer than one chunk is buffered.
-const WORKER_IDLE_SLEEP: Duration = Duration::from_millis(2);
+/// Minimum and maximum sleep durations for adaptive DSP worker wakeups.
+const WORKER_MIN_SLEEP: Duration = Duration::from_micros(1_000);
+const WORKER_MAX_SLEEP: Duration = Duration::from_micros(9_000);
+
+/// Estimates how long the DSP worker can sleep before `in_chunk_size` samples accumulate,
+/// cutting idle timer wakeups from ~500 Hz (2 ms polling) down to ~100–120 Hz.
+fn compute_worker_sleep(occupied: usize, needed: usize, sample_rate: u32) -> Duration {
+    if occupied >= needed || sample_rate == 0 {
+        return WORKER_MIN_SLEEP;
+    }
+    let missing = (needed - occupied) as f64;
+    let secs = (missing / sample_rate as f64) * 0.9;
+    Duration::from_secs_f64(secs.clamp(
+        WORKER_MIN_SLEEP.as_secs_f64(),
+        WORKER_MAX_SLEEP.as_secs_f64(),
+    ))
+}
 
 /// Current lifecycle state of an [`AudioSession`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,6 +183,7 @@ struct WorkerArgs {
     flags: Arc<SessionFlags>,
     in_cons: SpscConsumer,
     in_resampler: StreamingResampler,
+    in_rate: u32,
     in_chunk_size: usize,
     in_target_fill: usize,
     in_max_fill: usize,
@@ -275,6 +291,7 @@ impl AudioSession {
             flags: Arc::clone(&flags),
             in_cons,
             in_resampler,
+            in_rate,
             in_chunk_size,
             in_target_fill,
             in_max_fill,
@@ -486,9 +503,11 @@ fn frames_10ms(sample_rate: u32) -> usize {
 
 fn ring_sizing(sample_rate: u32) -> (usize, usize, usize) {
     let block = frames_10ms(sample_rate);
-    let target_fill = (4 * block).max(CALLBACK_CHUNK_FRAMES);
-    let max_fill = (8 * block).max(2 * CALLBACK_CHUNK_FRAMES);
-    let capacity = (20 * block).max(4 * CALLBACK_CHUNK_FRAMES);
+    // Target ~20 ms per side (~40 ms total buffering, down from ~80 ms) while
+    // keeping generous drift headroom.
+    let target_fill = (2 * block).max(CALLBACK_CHUNK_FRAMES);
+    let max_fill = (4 * block).max(2 * CALLBACK_CHUNK_FRAMES);
+    let capacity = (16 * block).max(4 * CALLBACK_CHUNK_FRAMES);
     (capacity, target_fill, max_fill)
 }
 
@@ -746,8 +765,13 @@ fn run_dsp_worker(mut args: WorkerArgs) -> DspPipeline {
 
         drain_monitor_commands(&mut args.monitor_cmd_cons, &mut args.monitor_out);
 
-        if args.in_cons.occupied_len() < args.in_chunk_size {
-            thread::sleep(WORKER_IDLE_SLEEP);
+        let occupied = args.in_cons.occupied_len();
+        if occupied < args.in_chunk_size {
+            thread::sleep(compute_worker_sleep(
+                occupied,
+                args.in_chunk_size,
+                args.in_rate,
+            ));
             continue;
         }
 
@@ -827,7 +851,12 @@ fn run_dsp_worker(mut args: WorkerArgs) -> DspPipeline {
         }
 
         if !processed_any {
-            thread::sleep(WORKER_IDLE_SLEEP);
+            let occupied = args.in_cons.occupied_len();
+            thread::sleep(compute_worker_sleep(
+                occupied,
+                args.in_chunk_size,
+                args.in_rate,
+            ));
         }
     }
 
@@ -1269,5 +1298,13 @@ mod tests {
             let recovered = session.stop();
             assert!(recovered.is_some());
         }
+    }
+
+    #[test]
+    fn compute_worker_sleep_scales_with_missing_samples() {
+        assert_eq!(compute_worker_sleep(0, 480, 48_000), WORKER_MAX_SLEEP);
+        let half = compute_worker_sleep(240, 480, 48_000);
+        assert!(half >= Duration::from_millis(4) && half <= Duration::from_millis(5));
+        assert_eq!(compute_worker_sleep(480, 480, 48_000), WORKER_MIN_SLEEP);
     }
 }

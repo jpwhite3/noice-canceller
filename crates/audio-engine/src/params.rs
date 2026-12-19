@@ -49,6 +49,9 @@ pub struct DspParams {
     pub hum_freq: HumFrequency,
     pub voice_boost_pct: f32,
     pub mode: DenoiseMode,
+    /// When `true`, routes neural denoising through the lightweight low-power backend
+    /// (e.g. RNNoise) automatically on battery power. Not persisted per microphone.
+    pub low_power: bool,
 }
 
 impl Default for DspParams {
@@ -60,6 +63,7 @@ impl Default for DspParams {
             hum_freq: HumFrequency::Hz60,
             voice_boost_pct: 30.0,
             mode: DenoiseMode::LowLatency,
+            low_power: false,
         }
     }
 }
@@ -73,6 +77,7 @@ pub struct SharedParams {
     hum_freq: AtomicU8,
     voice_boost_pct_bits: AtomicU32,
     mode: AtomicU8,
+    low_power: AtomicBool,
 }
 
 impl SharedParams {
@@ -85,6 +90,7 @@ impl SharedParams {
             hum_freq: AtomicU8::new(params.hum_freq as u8),
             voice_boost_pct_bits: AtomicU32::new(sanitize_pct(params.voice_boost_pct).to_bits()),
             mode: AtomicU8::new(params.mode as u8),
+            low_power: AtomicBool::new(params.low_power),
         }
     }
 
@@ -97,6 +103,7 @@ impl SharedParams {
             hum_freq: HumFrequency::from_u8(self.hum_freq.load(Ordering::Relaxed)),
             voice_boost_pct: f32::from_bits(self.voice_boost_pct_bits.load(Ordering::Relaxed)),
             mode: DenoiseMode::from_u8(self.mode.load(Ordering::Relaxed)),
+            low_power: self.low_power.load(Ordering::Relaxed),
         }
     }
 
@@ -108,6 +115,12 @@ impl SharedParams {
         self.set_hum_freq(params.hum_freq);
         self.set_voice_boost_pct(params.voice_boost_pct);
         self.set_mode(params.mode);
+        self.set_low_power(params.low_power);
+    }
+
+    /// Enables or disables the lightweight low-power denoiser backend.
+    pub fn set_low_power(&self, low_power: bool) {
+        self.low_power.store(low_power, Ordering::Relaxed);
     }
 
     /// Sets the DSP bypass flag.
@@ -248,6 +261,7 @@ mod tests {
             hum_freq: HumFrequency::Hz50,
             voice_boost_pct: -12.5,
             mode: DenoiseMode::Quality,
+            low_power: true,
         };
         shared.apply(&updated);
 
@@ -258,6 +272,7 @@ mod tests {
         assert_eq!(snap.hum_freq, HumFrequency::Hz50);
         assert_eq!(snap.voice_boost_pct, 0.0);
         assert_eq!(snap.mode, DenoiseMode::Quality);
+        assert!(snap.low_power);
     }
 
     #[test]

@@ -38,6 +38,7 @@ pub struct DspPipeline {
     leveler: VoiceLeveler,
     low_latency_denoiser: Option<Box<dyn Denoiser>>,
     quality_denoiser: Option<Box<dyn Denoiser>>,
+    low_power_denoiser: Option<Box<dyn Denoiser>>,
     raw_buf: [f32; FRAME_SIZE],
     work_buf: [f32; FRAME_SIZE],
     denoise_buf: [f32; FRAME_SIZE],
@@ -76,6 +77,7 @@ impl DspPipeline {
             leveler: VoiceLeveler::new(sample_rate),
             low_latency_denoiser: low_latency,
             quality_denoiser: quality,
+            low_power_denoiser: None,
             raw_buf: [0.0; FRAME_SIZE],
             work_buf: [0.0; FRAME_SIZE],
             denoise_buf: [0.0; FRAME_SIZE],
@@ -97,6 +99,11 @@ impl DspPipeline {
             DenoiseMode::LowLatency => self.low_latency_denoiser = Some(denoiser),
             DenoiseMode::Quality => self.quality_denoiser = Some(denoiser),
         }
+    }
+
+    /// Installs or replaces the lightweight denoiser used when `params.low_power` is enabled.
+    pub fn set_low_power_denoiser(&mut self, denoiser: Option<Box<dyn Denoiser>>) {
+        self.low_power_denoiser = denoiser;
     }
 
     /// Processes a single [`FRAME_SIZE`]-sample mono frame in place from `input` to `output`.
@@ -121,6 +128,20 @@ impl DspPipeline {
         let input_rms = finite_rms(in_sum_sq, FRAME_SIZE);
         let input_peak = if in_peak.is_finite() { in_peak } else { 0.0 };
 
+        // Fast path: when fully bypassed (after crossfade settles), skip all DSP work
+        // including neural inference to minimize CPU and battery usage.
+        if params.bypass && self.bypass_mix >= 1.0 {
+            for (dst, &src) in output.iter_mut().zip(self.raw_buf.iter()) {
+                *dst = src.clamp(-1.0, 1.0);
+            }
+            return PipelineFrameMeters {
+                input_rms,
+                input_peak,
+                output_rms: input_rms,
+                output_peak: input_peak,
+            };
+        }
+
         // 3. Filter -> optional hum notch -> active denoiser -> voice leveler.
         self.work_buf.copy_from_slice(&self.raw_buf);
         self.hpf.process_frame(&mut self.work_buf);
@@ -136,15 +157,19 @@ impl DspPipeline {
             0.0
         };
         if cleanup_pct > 0.0 {
-            let denoiser = match params.mode {
-                DenoiseMode::Quality => self
-                    .quality_denoiser
-                    .as_deref_mut()
-                    .or(self.low_latency_denoiser.as_deref_mut()),
-                DenoiseMode::LowLatency => self
-                    .low_latency_denoiser
-                    .as_deref_mut()
-                    .or(self.quality_denoiser.as_deref_mut()),
+            let denoiser = if params.low_power && self.low_power_denoiser.is_some() {
+                self.low_power_denoiser.as_deref_mut()
+            } else {
+                match params.mode {
+                    DenoiseMode::Quality => self
+                        .quality_denoiser
+                        .as_deref_mut()
+                        .or(self.low_latency_denoiser.as_deref_mut()),
+                    DenoiseMode::LowLatency => self
+                        .low_latency_denoiser
+                        .as_deref_mut()
+                        .or(self.quality_denoiser.as_deref_mut()),
+                }
             };
             if let Some(denoiser) = denoiser {
                 denoiser.set_cleanup_pct(cleanup_pct);
@@ -215,6 +240,9 @@ impl DspPipeline {
         }
         if let Some(quality) = self.quality_denoiser.as_mut() {
             quality.reset();
+        }
+        if let Some(low_power) = self.low_power_denoiser.as_mut() {
+            low_power.reset();
         }
         self.raw_buf.fill(0.0);
         self.work_buf.fill(0.0);

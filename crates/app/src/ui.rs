@@ -17,7 +17,7 @@ use crate::widgets::{
 pub const WINDOW_WIDTH: f32 = 360.0;
 
 /// Default popover window height in logical points.
-pub const WINDOW_HEIGHT: f32 = 478.0;
+pub const WINDOW_HEIGHT: f32 = 492.0;
 
 /// Formatted version/build string shown in the popover footer.
 pub fn build_version_label() -> String {
@@ -742,15 +742,40 @@ fn active_profile_footer_label(controller: &AppController) -> String {
     format!("{prefix} · {profile_name}")
 }
 
-fn render_footer(ui: &mut Ui, controller: &AppController) -> bool {
+fn render_footer(ui: &mut Ui, controller: &mut AppController) -> bool {
     let mut quit_clicked = false;
+    let low_power = controller.low_power_active();
+    let on_battery = controller.on_battery();
+    let power_label = if low_power {
+        if on_battery {
+            "Low Power (Battery)"
+        } else {
+            "Low Power"
+        }
+    } else {
+        "Full Quality"
+    };
+    let power_color = if low_power { EMERALD } else { TEXT_MUTED };
+    let power_tooltip = if low_power {
+        "Using lightweight RNNoise (~0.6% CPU, ~0.3 MB RAM). Automatically enables on battery. Click to switch."
+    } else {
+        "Using DeepFilterNet3. Automatically switches to RNNoise Low Power Mode on battery. Click to override."
+    };
+
     ui.add_space(1.0);
     ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(active_profile_footer_label(controller))
-                .size(10.0)
-                .color(TEXT_MUTED),
-        );
+        let lp_btn = ui
+            .add(
+                egui::Label::new(RichText::new(power_label).size(10.0).color(power_color))
+                    .sense(egui::Sense::click()),
+            )
+            .on_hover_text(power_tooltip);
+        if lp_btn.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if lp_btn.clicked() {
+            controller.toggle_low_power();
+        }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
@@ -772,6 +797,14 @@ fn render_footer(ui: &mut Ui, controller: &AppController) -> bool {
                 quit_clicked = true;
             }
         });
+    });
+
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(active_profile_footer_label(controller))
+                .size(10.0)
+                .color(TEXT_MUTED),
+        );
     });
     quit_clicked
 }

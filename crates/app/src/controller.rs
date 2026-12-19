@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use audio_engine::denoiser::{DeepFilterDenoiser, Denoiser, PassThroughDenoiser};
+use audio_engine::denoiser::{DeepFilterDenoiser, Denoiser, PassThroughDenoiser, RnnoiseDenoiser};
 use audio_engine::devices::{
     self, enumerate_input_devices, enumerate_output_devices, AudioDeviceInfo,
 };
@@ -15,6 +15,7 @@ use audio_engine::pipeline::DspPipeline;
 use audio_engine::session::{AudioSession, SessionConfig, SessionError, SessionState};
 use audio_engine::INTERNAL_SAMPLE_RATE;
 
+use crate::power::PowerMonitor;
 use crate::profiles::{MicProfile, ProfileStore};
 
 /// Debounce window before flushing slider/toggle changes to disk.
@@ -126,9 +127,10 @@ fn mode_display_name(mode: DenoiseMode) -> &'static str {
     }
 }
 
-/// Loads only the requested `mode` model at startup so unused models consume zero RAM.
+/// Loads only the requested `mode` model at startup so unused models consume zero RAM,
+/// plus the ultra-lightweight RNNoise backend for automatic battery Low Power Mode.
 fn build_pipeline_for_mode(mode: DenoiseMode) -> (DspPipeline, Option<String>) {
-    match DeepFilterDenoiser::from_default_model(mode) {
+    let (mut pipeline, warning) = match DeepFilterDenoiser::from_default_model(mode) {
         Ok(denoiser) => {
             let (ll, q) = match mode {
                 DenoiseMode::LowLatency => (Some(Box::new(denoiser) as Box<dyn Denoiser>), None),
@@ -149,7 +151,9 @@ fn build_pipeline_for_mode(mode: DenoiseMode) -> (DspPipeline, Option<String>) {
                 mode_display_name(mode)
             )),
         ),
-    }
+    };
+    pipeline.set_low_power_denoiser(Some(Box::new(RnnoiseDenoiser::new())));
+    (pipeline, warning)
 }
 
 /// Lazily loads `mode` into an existing pipeline if not already present.
@@ -190,6 +194,9 @@ pub struct AppController {
     model_warning: Option<String>,
     cached_pipeline: Option<DspPipeline>,
     attempted_modes: [bool; 2],
+    power_monitor: PowerMonitor,
+    /// `None` = automatic (ON when on battery), `Some(bool)` = user override.
+    low_power_override: Option<bool>,
     session: Option<Box<dyn AudioSessionHandle>>,
     last_error: Option<String>,
     save_dirty: bool,
@@ -206,6 +213,10 @@ impl AppController {
     /// Creates a controller using an injected [`AudioBackend`] (used for testing).
     pub fn with_backend(profile_path: PathBuf, backend: Box<dyn AudioBackend>) -> Self {
         let profiles = ProfileStore::load(&profile_path);
+        let power_monitor = PowerMonitor::new();
+        let initial_low_power = power_monitor.on_battery();
+        let params = Arc::new(SharedParams::default());
+        params.set_low_power(initial_low_power);
         let mut controller = Self {
             profile_path,
             profiles,
@@ -217,7 +228,7 @@ impl AppController {
             selected_input_id: None,
             selected_output_id: None,
             last_default_poll: Instant::now(),
-            params: Arc::new(SharedParams::default()),
+            params,
             meters: Arc::new(SharedMeters::new()),
             last_meters: MeterSnapshot::default(),
             // Monitor ALWAYS starts OFF and is never loaded from disk.
@@ -227,6 +238,8 @@ impl AppController {
             model_warning: None,
             cached_pipeline: None,
             attempted_modes: [false; 2],
+            power_monitor,
+            low_power_override: None,
             session: None,
             last_error: None,
             save_dirty: false,
@@ -435,15 +448,16 @@ impl AppController {
         voice_boost_pct: f32,
         mode: DenoiseMode,
     ) {
-        let prev_mode = self.params.snapshot().mode;
-        let bypass = self.params.snapshot().bypass;
+        let prev_snap = self.params.snapshot();
+        let prev_mode = prev_snap.mode;
         let next = DspParams {
-            bypass,
+            bypass: prev_snap.bypass,
             cleanup_pct,
             hum_cut,
             hum_freq,
             voice_boost_pct,
             mode,
+            low_power: prev_snap.low_power,
         };
         self.params.apply(&next);
 
@@ -520,10 +534,36 @@ impl AppController {
         Ok(())
     }
 
+    /// Returns whether Low Power Mode is currently active (auto on battery or forced).
+    pub fn low_power_active(&self) -> bool {
+        self.low_power_override
+            .unwrap_or_else(|| self.power_monitor.on_battery())
+    }
+
+    /// Returns whether the Mac is currently running on battery power.
+    pub fn on_battery(&self) -> bool {
+        self.power_monitor.on_battery()
+    }
+
+    /// Toggles Low Power Mode manually (switching off auto if toggled against power state).
+    pub fn toggle_low_power(&mut self) {
+        let next = !self.low_power_active();
+        if next == self.power_monitor.on_battery() {
+            self.low_power_override = None;
+        } else {
+            self.low_power_override = Some(next);
+        }
+        self.params.set_low_power(next);
+    }
+
     /// Polls session health, follows OS default input changes when enabled,
-    /// refreshes the cached meter snapshot, and flushes debounced profile saves.
+    /// tracks AC/battery power transitions, refreshes the cached meter snapshot,
+    /// and flushes debounced profile saves.
     pub fn tick(&mut self) {
         let now = Instant::now();
+        if self.power_monitor.poll_if_due(now) {
+            self.params.set_low_power(self.low_power_active());
+        }
         self.poll_default_input_if_due(now);
         self.poll_session_state();
         self.last_meters = self.meters.snapshot();
@@ -688,11 +728,12 @@ impl AppController {
     }
 
     fn apply_profile_for_input(&mut self, device_id: &str, display_name: &str) {
-        let bypass = self.params.snapshot().bypass;
+        let snap = self.params.snapshot();
         let (profile, migrated) = self
             .profiles
             .get_or_default_with_migrated(device_id, display_name);
-        let dsp = profile.to_dsp_params(bypass);
+        let mut dsp = profile.to_dsp_params(snap.bypass);
+        dsp.low_power = snap.low_power;
         self.params.apply(&dsp);
         if migrated {
             self.mark_dirty();
@@ -1296,5 +1337,31 @@ mod tests {
         assert!(!ctrl.follow_default_input());
         assert_eq!(ctrl.selected_input_id(), Some("in-studio"));
         assert_eq!(*starts.lock().unwrap(), pinned_starts + 1);
+    }
+
+    #[test]
+    fn controller_low_power_toggle_updates_shared_params() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("profiles.json");
+        let backend = FakeBackend::new(
+            vec![dev("in-1", "Mic", true)],
+            vec![dev("out-vmic", VIRTUAL_MIC_NAME, false)],
+        );
+        let mut ctrl = AppController::with_backend(path, Box::new(backend));
+        ctrl.power_monitor = PowerMonitor::fixed(false);
+        ctrl.low_power_override = None;
+        ctrl.params.set_low_power(ctrl.low_power_active());
+        assert!(!ctrl.low_power_active());
+        assert!(!ctrl.current_params().low_power);
+
+        ctrl.toggle_low_power();
+        assert!(ctrl.low_power_active());
+        assert!(ctrl.current_params().low_power);
+
+        // Switching back returns to automatic mode (matches AC power state = false).
+        ctrl.toggle_low_power();
+        assert!(!ctrl.low_power_active());
+        assert!(!ctrl.current_params().low_power);
+        assert_eq!(ctrl.low_power_override, None);
     }
 }

@@ -119,6 +119,7 @@ impl MicProfile {
             hum_freq: self.hum_freq,
             voice_boost_pct: sanitize_pct(self.voice_boost_pct),
             mode: self.mode,
+            low_power: false,
         }
     }
 
@@ -417,6 +418,7 @@ mod tests {
             hum_freq: HumFrequency::Hz60,
             voice_boost_pct: f32::NAN,
             mode: DenoiseMode::LowLatency,
+            low_power: false,
         };
         let profile = MicProfile::from_dsp_params("Mic".to_owned(), &raw);
         assert_eq!(profile.cleanup_pct, 100.0);
