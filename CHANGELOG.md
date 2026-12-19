@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-19
+
+Native **macOS 26/27 SwiftUI Liquid Glass** experience (`feat/native-swiftui-control-center`).
+
+### Added
+- **Panic-safe Rust C-ABI bridge (`crates/engine-ffi`):**
+  - Exports `libnoice_engine.a` + `noice_engine.h` + `module.modulemap` so Swift links directly against the unchanged lock-free `audio-engine` (`DeepFilterNet3` + `RNNoise`).
+  - Built with `MACOSX_DEPLOYMENT_TARGET=15.0` for clean cross-SDK linking.
+- **Native SwiftUI shell (`macos/NoiceCancellerApp`):**
+  - Native `NSStatusItem` + auto-sizing `NSPopover` with Liquid Glass legibility scrim, pinned header/footer (no trapped scrollbars), and multi-display right-click `NSMenu` (`Quit ⌘Q`).
+  - **Live voice-reactive Retina menu-bar waveform:** 5 green bars (Full Quality), 3 compact blue bars (Low Power), orange slashed waveform (Bypassed), red `!` badge (Error / Driver Missing), honoring Reduce Motion.
+  - **Centerpiece dual-layer waveform:** Raw room noise behind cleaned voice, stable `−XX dB` readout, and **press-and-hold Raw A/B** preview (keeps animating live in orange via `RunLoop.Mode.common`).
+  - **Presets & progressive disclosure:** `Natural · Balanced · Studio` (honestly deselected with `Custom` badge when sliders diverge), collapsible `Fine Tune` sliders, `Preview 3s` headphone test, and `Settings` view.
+  - **Zero-poll native OS observers:** CoreAudio device & default-input push listeners, active-call detection (`kAudioDevicePropertyDeviceIsRunningSomewhere`), `IOPowerSources` + `NSProcessInfo.isLowPowerModeEnabled`, Carbon `⌃⌥B` tap-to-toggle / hold-for-A/B hotkey, and `SMAppService.mainApp` Login Item.
+  - **Dynamic Island HUD notices:** Bypass, Raw A/B, Low Power / Full Quality transitions, active call start, and mic hot-swap notices.
+- **Control Center widgets & App Intents (`macos/NoiceCancellerControls`):**
+  - `WidgetKit` `ControlWidget` toggles for **Noise Cleanup** and **Low Power Audio** (`waveform.low` SF Symbol), synced via App Group (`group.com.noicecanceller.shared`) and Darwin notifications.
+  - Shortcuts, Siri, Spotlight (`AppShortcutsProvider`), and macOS **Focus Filter** (`NoiceCancellerFocusFilter`).
+  - Full Xcode project (`macos/NoiceCanceller.xcodeproj`) embedding `NoiceCancellerControls.appex` and `Metadata.appintents`.
+- **Unified native packaging:**
+  - `scripts/build-native-pkg.sh` builds `dist/NoiceCanceller-0.2.0-arm64.pkg` (with optional `APP_SIGN_IDENTITY` / `PKG_SIGN_IDENTITY` for Developer ID signing & notarization).
+
 ## [0.1.0] - 2026-12-18
 
 Initial open-source macOS release of **NoiceCanceller**.
