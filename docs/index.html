@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NoiceCanceller — Open-Source Local AI Noise Cancellation for macOS</title>
+  <meta name="description" content="Low-latency, 100% local AI noise cancellation for macOS. Native SwiftUI Liquid Glass menu-bar app powered by a lock-free Rust DSP engine." />
+  <meta property="og:title" content="NoiceCanceller for macOS" />
+  <meta property="og:description" content="Clean studio mic hum and room noise locally with zero cloud, zero subscription, GPLv3 open source." />
+  <meta property="og:image" content="assets/social-preview.png" />
+  <link rel="icon" type="image/png" href="assets/app-icon-512.png" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080c14;
+      --bg-glow-a: rgba(16, 185, 129, 0.22);
+      --bg-glow-b: rgba(59, 130, 246, 0.20);
+      --card: rgba(20, 28, 43, 0.68);
+      --card-border: rgba(255, 255, 255, 0.12);
+      --specular: rgba(255, 255, 255, 0.22);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --emerald: #10b981;
+      --blue: #3b82f6;
+      --amber: #f59e0b;
+      --radius: 18px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
+      background:
+        radial-gradient(900px 520px at 15% -10%, var(--bg-glow-a), transparent 65%),
+        radial-gradient(850px 520px at 85% 5%, var(--bg-glow-b), transparent 65%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 42px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 600;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand img {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    }
+
+    nav {
+      display: flex;
+      gap: 20px;
+      font-size: 14px;
+    }
+
+    nav a {
+      color: var(--muted);
+      text-decoration: none;
+      transition: color 0.15s ease;
+    }
+
+    nav a:hover { color: var(--text); }
+
+    .hero {
+      text-align: center;
+      padding: 20px 0 40px;
+    }
+
+    .hero-icon {
+      width: 96px;
+      height: 96px;
+      border-radius: 24px;
+      margin-bottom: 22px;
+      box-shadow:
+        0 20px 45px rgba(0, 0, 0, 0.55),
+        0 0 0 1px rgba(255, 255, 255, 0.14);
+    }
+
+    .pill-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #a7f3d0;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.32);
+      padding: 5px 12px;
+      border-radius: 999px;
+      margin-bottom: 18px;
+    }
+
+    .pill-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 10px var(--emerald);
+    }
+
+    h1 {
+      font-size: clamp(34px, 6vw, 54px);
+      line-height: 1.06;
+      letter-spacing: -0.03em;
+      font-weight: 700;
+      margin-bottom: 16px;
+    }
+
+    .subtitle {
+      font-size: clamp(16px, 2.2vw, 19px);
+      color: var(--muted);
+      max-width: 650px;
+      margin: 0 auto 30px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      padding: 13px 22px;
+      border-radius: 12px;
+      font-size: 15px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn:hover { transform: translateY(-1px); }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #ffffff;
+      box-shadow: 0 10px 28px rgba(16, 185, 129, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+
+    .btn-secondary {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--card-border);
+      backdrop-filter: blur(18px);
+    }
+
+    .brew-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px 9px 16px;
+      border-radius: 11px;
+      background: rgba(10, 15, 26, 0.85);
+      border: 1px solid var(--card-border);
+      font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+      color: #cbd5e1;
+      max-width: 100%;
+    }
+
+    .brew-box code {
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+
+    .copy-btn {
+      border: 1px solid var(--card-border);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover { background: rgba(255, 255, 255, 0.16); }
+
+    .meta-note {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 12px;
+    }
+
+    .banner-card {
+      margin: 26px 0 44px;
+      border-radius: var(--radius);
+      overflow: hidden;
+      border: 1px solid var(--card-border);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+
+    .banner-card img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      margin-bottom: 42px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-top-color: var(--specular);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      backdrop-filter: blur(20px);
+    }
+
+    .card h3 {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      letter-spacing: -0.01em;
+    }
+
+    .card p {
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .tag {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+
+    .tag-green { color: #6ee7b7; background: rgba(16, 185, 129, 0.16); }
+    .tag-blue  { color: #93c5fd; background: rgba(59, 130, 246, 0.16); }
+    .tag-amber { color: #fcd34d; background: rgba(245, 158, 11, 0.16); }
+
+    section h2 {
+      font-size: 24px;
+      letter-spacing: -0.02em;
+      margin-bottom: 14px;
+    }
+
+    .install-steps {
+      list-style: none;
+      display: grid;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .install-steps li {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      font-size: 14.5px;
+      color: #cbd5e1;
+    }
+
+    .step-num {
+      flex-shrink: 0;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 700;
+      background: rgba(16, 185, 129, 0.2);
+      color: #6ee7b7;
+      margin-top: 1px;
+    }
+
+    .inline-code {
+      font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+      font-size: 12.5px;
+      background: rgba(255, 255, 255, 0.08);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: var(--text);
+    }
+
+    .demo-card {
+      margin-bottom: 42px;
+    }
+
+    .demo-note {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+
+    footer {
+      border-top: 1px solid var(--card-border);
+      padding-top: 24px;
+      margin-top: 40px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    footer a { color: #cbd5e1; text-decoration: none; }
+    footer a:hover { color: var(--text); }
+
+    @media (max-width: 640px) {
+      header { flex-direction: column; gap: 14px; }
+      nav { gap: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <a class="brand" href="#">
+        <img src="assets/app-icon-512.png" alt="NoiceCanceller icon" />
+        <span>NoiceCanceller</span>
+      </a>
+      <nav>
+        <a href="#features">Features</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/jpwhite3/noice-canceller/releases">Releases</a>
+        <a href="https://github.com/jpwhite3/noice-canceller">GitHub</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <img class="hero-icon" src="assets/app-icon-512.png" alt="NoiceCanceller App Icon" />
+        <div>
+          <span class="pill-badge">
+            <span class="pill-dot"></span>
+            v0.2.0 · Native macOS SwiftUI · GPLv3 Open Source
+          </span>
+        </div>
+        <h1>Studio-clean voice.<br />Zero cloud. Zero bloat.</h1>
+        <p class="subtitle">
+          Real-time local AI noise cancellation for macOS powered by a lock-free Rust DSP engine
+          (<strong>DeepFilterNet3</strong> + <strong>RNNoise Low Power</strong>) wrapped in a native Liquid Glass menu-bar app.
+        </p>
+
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://github.com/jpwhite3/noice-canceller/releases/latest/download/NoiceCanceller-0.2.0-arm64.pkg">
+            Download for macOS (Apple Silicon)
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/jpwhite3/noice-canceller">
+            View Source on GitHub
+          </a>
+        </div>
+
+        <div class="brew-box" aria-label="Homebrew install command">
+          <code id="brew-cmd">brew install --cask jpwhite3/tap/noice-canceller</code>
+          <button class="copy-btn" type="button" onclick="copyBrew()">Copy</button>
+        </div>
+
+        <p class="meta-note">
+          macOS 15+ (Control Center widgets on macOS 26+) · Apple Silicon (<code>arm64</code>) · Ad-hoc signed preview build
+        </p>
+      </section>
+
+      <div class="banner-card">
+        <img src="assets/social-preview.png" alt="NoiceCanceller — Open-source AI noise cancellation for macOS" />
+      </div>
+
+      <section id="features" class="grid">
+        <article class="card">
+          <span class="tag tag-green">Full Quality</span>
+          <h3>DeepFilterNet3 + Surgical DSP</h3>
+          <p>80 Hz rumble filter, 50/60 Hz harmonic hum notch, neural denoising (~10 ms default or ~30 ms Quality), and noise-floor-guarded voice leveling.</p>
+        </article>
+        <article class="card">
+          <span class="tag tag-blue">Low Power</span>
+          <h3>Automatic Battery Saver</h3>
+          <p>Automatically switches to ultra-lightweight RNNoise (~0.6% CPU, ~0.3 MB RAM) on battery or macOS Low Power Mode, with a distinct blue 3-bar waveform icon.</p>
+        </article>
+        <article class="card">
+          <span class="tag tag-amber">Instant A/B</span>
+          <h3>Hold for Raw Mic Preview</h3>
+          <p>Tap <span class="inline-code">⌃⌥B</span> anywhere to toggle bypass—or <strong>hold</strong> it (or press the waveform) to hear your raw microphone live in orange.</p>
+        </article>
+        <article class="card">
+          <span class="tag tag-green">Native Mac</span>
+          <h3>Live Voice-Reactive Menu Bar</h3>
+          <p>Custom Retina waveform breathes calmly at rest and dances with your voice, paired with Dynamic Island notices for calls, power changes, and AirPods swaps.</p>
+        </article>
+        <article class="card">
+          <span class="tag tag-blue">System Deep</span>
+          <h3>Control Center, Shortcuts &amp; Focus</h3>
+          <p>Zero-poll CoreAudio &amp; power listeners, <code>SMAppService</code> Login Item, Siri/Shortcuts actions, Focus Filters, and an embedded <code>WidgetKit</code> Control Center extension.</p>
+        </article>
+        <article class="card">
+          <span class="tag tag-amber">Private</span>
+          <h3>100% Local &amp; GPLv3</h3>
+          <p>No account, no telemetry, no audio ever leaves your Mac. Ships with a custom renamed GPLv3 virtual microphone (<span class="inline-code">NoiceCanceller Mic</span>).</p>
+        </article>
+      </section>
+
+      <section class="card demo-card">
+        <h2>Hear the difference</h2>
+        <p style="color: var(--muted); font-size: 14px;">
+          Tune offline against your own recordings using <span class="inline-code">cargo run --release -p audio-engine --example process_wav</span>, or drop
+          <span class="inline-code">demo-raw.wav</span> and <span class="inline-code">demo-clean.wav</span> into <span class="inline-code">docs/assets/</span> to light up an interactive player here.
+        </p>
+        <div id="audio-demo" style="display:none; margin-top: 14px; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));">
+          <div>
+            <div style="font-size: 12px; color: var(--amber); font-weight: 600; margin-bottom: 6px;">BEFORE (Raw Mic)</div>
+            <audio id="raw-audio" controls preload="none" style="width:100%;" src="assets/demo-raw.wav"></audio>
+          </div>
+          <div>
+            <div style="font-size: 12px; color: var(--emerald); font-weight: 600; margin-bottom: 6px;">AFTER (NoiceCanceller)</div>
+            <audio id="clean-audio" controls preload="none" style="width:100%;" src="assets/demo-clean.wav"></audio>
+          </div>
+        </div>
+        <p id="demo-placeholder" class="demo-note">Before/after audio clips coming soon.</p>
+      </section>
+
+      <section id="install" class="card">
+        <h2>Install in 30 seconds</h2>
+        <ul class="install-steps">
+          <li>
+            <span class="step-num">1</span>
+            <span>Download the <span class="inline-code">.pkg</span> above or run <span class="inline-code">brew install --cask jpwhite3/tap/noice-canceller</span>.</span>
+          </li>
+          <li>
+            <span class="step-num">2</span>
+            <span>Because preview builds are <strong>ad-hoc signed</strong> (not yet notarized with a Developer ID), right-click the <span class="inline-code">.pkg</span> → <strong>Open</strong> if Gatekeeper prompts.</span>
+          </li>
+          <li>
+            <span class="step-num">3</span>
+            <span>Launch <strong>NoiceCanceller</strong> from <span class="inline-code">/Applications</span>, grant microphone access, and pick <strong>NoiceCanceller Mic</strong> in Zoom, Meet, Discord, or OBS.</span>
+          </li>
+        </ul>
+        <p class="demo-note" style="margin-top: 14px;">
+          Need to uninstall cleanly? Run <span class="inline-code">./scripts/uninstall-macos.sh</span> from the repo (add <span class="inline-code">--remove-profiles</span> to also delete saved mic settings).
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <span>GPLv3 Open Source · Made for clean audio on macOS</span>
+      <span>
+        <a href="https://github.com/jpwhite3/noice-canceller/releases">Releases</a> ·
+        <a href="https://github.com/jpwhite3/noice-canceller/blob/main/CHANGELOG.md">Changelog</a> ·
+        <a href="https://github.com/jpwhite3/noice-canceller/blob/main/LICENSE">License</a>
+      </span>
+    </footer>
+  </div>
+
+  <script>
+    function copyBrew() {
+      const cmd = document.getElementById("brew-cmd").textContent.trim();
+      navigator.clipboard.writeText(cmd).then(() => {
+        const btn = document.querySelector(".copy-btn");
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = "Copy"; }, 1600);
+      });
+    }
+
+    // Automatically reveal the audio player once demo-raw.wav and demo-clean.wav exist.
+    fetch("assets/demo-raw.wav", { method: "HEAD" })
+      .then((res) => {
+        if (res.ok) {
+          document.getElementById("audio-demo").style.display = "grid";
+          document.getElementById("demo-placeholder").style.display = "none";
+        }
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>
