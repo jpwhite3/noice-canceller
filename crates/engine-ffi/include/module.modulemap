@@ -1,0 +1,4 @@
+module NoiceEngine {
+    header "noice_engine.h"
+    export *
+}
