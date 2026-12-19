@@ -31,7 +31,7 @@ Most free noise gates only mute between words, leaving buzz and fans audible *un
 
 ## Features
 
-- **Low-latency neural noise suppression** — DeepFilterNet3 via `deep-filter-rt` + `tract` (`Low-Latency` ~10 ms or `Quality` ~30 ms algorithmic delay)
+- **Low-latency neural noise suppression** — DeepFilterNet3 via `deep-filter-rt` + `tract` (`Quality` ~30 ms default, faster & ~4× less RAM; or `Low-Latency` ~10 ms)
 - **High-pass & 50/60 Hz harmonic hum notch** — `f64`-precision biquad filters for rumble and electrical buzz
 - **Voice Leveler** — noise-floor-guarded compressor, makeup gain, and `-1.0 dBFS` soft limiter
 - **Custom virtual microphone (`NoiceCanceller Mic`)** — 2-channel CoreAudio HAL loopback driver supporting 44.1 / 48 / 88.2 / 96 kHz
@@ -75,7 +75,7 @@ Most free noise gates only mute between words, leaving buzz and fans audible *un
 | **Noise Cleanup (0–100%)** | Controls DeepFilterNet3 attenuation limit |
 | **Hum Cut (60 Hz / 50 Hz)** | Toggles surgical notch filters at fundamental + 2nd & 3rd harmonics |
 | **Voice Boost (0–100%)** | Drives gentle compression + makeup gain + `-1.0 dBFS` soft limiter |
-| **Mode** | `Low-Latency` (~10 ms) or `Quality` (~30 ms) per microphone profile |
+| **Mode** | `Quality` (~30 ms, default) or `Low-Latency` (~10 ms) per microphone profile |
 | **Monitor (headphones only)** | Live A/B listening; always starts OFF on launch |
 
 ---

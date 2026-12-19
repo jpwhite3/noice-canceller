@@ -432,13 +432,13 @@ fn render_dsp_controls(
     ui.horizontal(|ui| {
         ui.label("Mode:");
         if ui
-            .radio_value(&mut mode, DenoiseMode::LowLatency, "Low-Latency")
+            .radio_value(&mut mode, DenoiseMode::Quality, "Quality")
             .changed()
         {
             changed = true;
         }
         if ui
-            .radio_value(&mut mode, DenoiseMode::Quality, "Quality")
+            .radio_value(&mut mode, DenoiseMode::LowLatency, "Low-Latency")
             .changed()
         {
             changed = true;
