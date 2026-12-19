@@ -17,7 +17,7 @@ use crate::widgets::{
 pub const WINDOW_WIDTH: f32 = 360.0;
 
 /// Default popover window height in logical points.
-pub const WINDOW_HEIGHT: f32 = 492.0;
+pub const WINDOW_HEIGHT: f32 = 516.0;
 
 /// Formatted version/build string shown in the popover footer.
 pub fn build_version_label() -> String {
@@ -599,6 +599,47 @@ fn render_processing_card(
                 }
             });
         });
+
+        ui.add_space(3.0);
+        card_divider(ui);
+        ui.add_space(3.0);
+
+        // Low Power Mode toggle (always accessible on demand; auto-enables on battery).
+        let mut low_power = controller.low_power_active();
+        let on_battery = controller.on_battery();
+        let is_auto = controller.low_power_is_auto();
+        let lp_subtitle = match (low_power, on_battery, is_auto) {
+            (true, true, true) => "RNNoise · Auto (on battery)",
+            (true, _, false) => "RNNoise · Manual",
+            (false, false, true) => "Auto on battery · RNNoise",
+            _ => "DeepFilterNet3 · Manual",
+        };
+        let lp_tooltip = "Switches to lightweight RNNoise (~0.6% CPU, ~0.3 MB RAM, 10 ms latency). Automatically turns ON when running on battery.";
+
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
+                ui.label(RichText::new("Low Power").size(12.5).color(TEXT_PRIMARY));
+                ui.label(RichText::new(lp_subtitle).size(10.0).color(if low_power {
+                    EMERALD
+                } else {
+                    TEXT_MUTED
+                }));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let toggle = widgets::pill_toggle(
+                    ui,
+                    &mut low_power,
+                    EMERALD,
+                    Color32::from_rgb(0x28, 0x33, 0x45),
+                    Vec2::new(36.0, 20.0),
+                )
+                .on_hover_text(lp_tooltip);
+                if toggle.changed() {
+                    controller.toggle_low_power();
+                }
+            });
+        });
     });
 
     if changed {
@@ -742,40 +783,15 @@ fn active_profile_footer_label(controller: &AppController) -> String {
     format!("{prefix} · {profile_name}")
 }
 
-fn render_footer(ui: &mut Ui, controller: &mut AppController) -> bool {
+fn render_footer(ui: &mut Ui, controller: &AppController) -> bool {
     let mut quit_clicked = false;
-    let low_power = controller.low_power_active();
-    let on_battery = controller.on_battery();
-    let power_label = if low_power {
-        if on_battery {
-            "Low Power (Battery)"
-        } else {
-            "Low Power"
-        }
-    } else {
-        "Full Quality"
-    };
-    let power_color = if low_power { EMERALD } else { TEXT_MUTED };
-    let power_tooltip = if low_power {
-        "Using lightweight RNNoise (~0.6% CPU, ~0.3 MB RAM). Automatically enables on battery. Click to switch."
-    } else {
-        "Using DeepFilterNet3. Automatically switches to RNNoise Low Power Mode on battery. Click to override."
-    };
-
     ui.add_space(1.0);
     ui.horizontal(|ui| {
-        let lp_btn = ui
-            .add(
-                egui::Label::new(RichText::new(power_label).size(10.0).color(power_color))
-                    .sense(egui::Sense::click()),
-            )
-            .on_hover_text(power_tooltip);
-        if lp_btn.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if lp_btn.clicked() {
-            controller.toggle_low_power();
-        }
+        ui.label(
+            RichText::new(active_profile_footer_label(controller))
+                .size(10.0)
+                .color(TEXT_MUTED),
+        );
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
@@ -797,14 +813,6 @@ fn render_footer(ui: &mut Ui, controller: &mut AppController) -> bool {
                 quit_clicked = true;
             }
         });
-    });
-
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(active_profile_footer_label(controller))
-                .size(10.0)
-                .color(TEXT_MUTED),
-        );
     });
     quit_clicked
 }

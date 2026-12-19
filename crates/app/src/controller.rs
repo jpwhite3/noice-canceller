@@ -545,6 +545,11 @@ impl AppController {
         self.power_monitor.on_battery()
     }
 
+    /// Returns `true` when Low Power Mode is automatically following battery power.
+    pub fn low_power_is_auto(&self) -> bool {
+        self.low_power_override.is_none()
+    }
+
     /// Toggles Low Power Mode manually (switching off auto if toggled against power state).
     pub fn toggle_low_power(&mut self) {
         let next = !self.low_power_active();
