@@ -40,6 +40,7 @@ struct NoiceCancellerApp {
     hud: Option<BypassHud>,
     hud_init_attempted: bool,
     last_bypass: bool,
+    last_low_power: bool,
     window_visible: bool,
     initial_hide_pending: bool,
     opened_at: Option<Instant>,
@@ -55,6 +56,7 @@ impl NoiceCancellerApp {
             .send_viewport_cmd(egui::ViewportCommand::Visible(false));
         let controller = AppController::new(ProfileStore::default_path());
         let last_bypass = controller.current_params().bypass;
+        let last_low_power = controller.low_power_active();
         Self {
             controller,
             ui_state: ui::StudioUiState::default(),
@@ -67,6 +69,7 @@ impl NoiceCancellerApp {
             hud: None,
             hud_init_attempted: false,
             last_bypass,
+            last_low_power,
             window_visible: false,
             initial_hide_pending: true,
             opened_at: None,
@@ -115,7 +118,7 @@ impl NoiceCancellerApp {
             return;
         }
         self.tray_init_attempted = true;
-        match TrayHandle::new(self.controller.status()) {
+        match TrayHandle::new(self.controller.status(), self.controller.low_power_active()) {
             Ok(handle) => {
                 self.tray = Some(handle);
                 if self.initial_hide_pending && !self.window_visible {
@@ -187,18 +190,25 @@ impl eframe::App for NoiceCancellerApp {
             self.ui_state.trigger_hotkey_pulse();
         }
 
-        // Show top-center Dynamic Island HUD pill whenever bypass flips from any control.
+        // Show top-center Dynamic Island HUD pill whenever bypass flips, or when
+        // low power mode toggles while noise cleanup is active.
         let current_bypass = self.controller.current_params().bypass;
-        if current_bypass != self.last_bypass {
+        let current_low_power = self.controller.low_power_active();
+        let bypass_changed = current_bypass != self.last_bypass;
+        let low_power_changed = current_low_power != self.last_low_power;
+        if bypass_changed || low_power_changed {
             self.last_bypass = current_bypass;
-            if let Some(hud) = self.hud.as_mut() {
-                hud.show(!current_bypass);
+            self.last_low_power = current_low_power;
+            if bypass_changed || !current_bypass {
+                if let Some(hud) = self.hud.as_mut() {
+                    hud.show(!current_bypass, current_low_power);
+                }
             }
         }
         let hud_active = self.hud.as_mut().is_some_and(BypassHud::tick);
 
         if let Some(tray) = self.tray.as_mut() {
-            tray.update_status(self.controller.status());
+            tray.update_status(self.controller.status(), current_low_power);
         }
 
         if ctx.input(|i| i.viewport().close_requested()) {
@@ -225,16 +235,15 @@ impl eframe::App for NoiceCancellerApp {
             }
         }
 
-        let low_power = self.controller.low_power_active();
         let interval = if hud_active {
             HUD_ANIM_INTERVAL
         } else if self.window_visible {
-            if low_power {
+            if current_low_power {
                 VISIBLE_POLL_INTERVAL_LOW_POWER
             } else {
                 VISIBLE_POLL_INTERVAL_AC
             }
-        } else if low_power {
+        } else if current_low_power {
             HIDDEN_POLL_INTERVAL_LOW_POWER
         } else {
             HIDDEN_POLL_INTERVAL_AC

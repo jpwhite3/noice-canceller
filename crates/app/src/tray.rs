@@ -130,6 +130,7 @@ pub struct TrayHandle {
     toggle_bypass_id: MenuId,
     quit_id: MenuId,
     last_status: AppStatus,
+    last_low_power: bool,
 }
 
 impl TrayHandle {
@@ -137,10 +138,10 @@ impl TrayHandle {
     ///
     /// On macOS this must be called on the main thread after the AppKit event
     /// loop has started running.
-    pub fn new(status: AppStatus) -> Result<Self, String> {
+    pub fn new(status: AppStatus, low_power: bool) -> Result<Self, String> {
         let menu = Menu::new();
 
-        let status_item = MenuItem::new(status_menu_text(&status), false, None);
+        let status_item = MenuItem::new(status_menu_text(&status, low_power), false, None);
         let toggle_window_item = MenuItem::new("Show / Hide Panel", true, None);
         let bypass_item = MenuItem::new(bypass_menu_text(&status), true, None);
         let quit_item = MenuItem::new(format!("Quit {}", branding::APP_NAME), true, None);
@@ -162,10 +163,10 @@ impl TrayHandle {
         menu.append(&quit_item)
             .map_err(|err| format!("failed to append quit item: {err}"))?;
 
-        let icon = build_status_icon(&status)?;
+        let icon = build_status_icon(&status, low_power)?;
         let tray = TrayIconBuilder::new()
             .with_autosave_name(format!("{}.tray", branding::APP_BUNDLE_ID))
-            .with_tooltip(status_tooltip(&status))
+            .with_tooltip(status_tooltip(&status, low_power))
             .with_icon(icon)
             .with_menu(Box::new(menu.clone()))
             .with_menu_on_left_click(false)
@@ -187,21 +188,26 @@ impl TrayHandle {
             toggle_bypass_id,
             quit_id,
             last_status: status,
+            last_low_power: low_power,
         })
     }
 
-    /// Updates the icon tint, tooltip, and menu labels when `status` changes.
-    pub fn update_status(&mut self, status: AppStatus) {
-        if status == self.last_status {
+    /// Updates the icon tint, tooltip, and menu labels when `status` or `low_power` changes.
+    pub fn update_status(&mut self, status: AppStatus, low_power: bool) {
+        if status == self.last_status && low_power == self.last_low_power {
             return;
         }
-        if let Ok(icon) = build_status_icon(&status) {
+        if let Ok(icon) = build_status_icon(&status, low_power) {
             let _ = self.tray.set_icon(Some(icon));
         }
-        let _ = self.tray.set_tooltip(Some(status_tooltip(&status)));
-        self.status_item.set_text(status_menu_text(&status));
+        let _ = self
+            .tray
+            .set_tooltip(Some(status_tooltip(&status, low_power)));
+        self.status_item
+            .set_text(status_menu_text(&status, low_power));
         self.bypass_item.set_text(bypass_menu_text(&status));
         self.last_status = status;
+        self.last_low_power = low_power;
     }
 
     /// Drains all pending tray icon and menu events.
@@ -272,23 +278,32 @@ impl TrayHandle {
     }
 }
 
-fn status_short_label(status: &AppStatus) -> &'static str {
-    match status {
-        AppStatus::Active => "Active",
-        AppStatus::Bypassed => "Bypassed",
-        AppStatus::DriverMissing => "Driver Missing",
-        AppStatus::Error(_) => "Error",
+fn status_short_label(status: &AppStatus, low_power: bool) -> &'static str {
+    match (status, low_power) {
+        (AppStatus::Active, true) => "Active (Low Power)",
+        (AppStatus::Active, false) => "Active",
+        (AppStatus::Bypassed, _) => "Bypassed",
+        (AppStatus::DriverMissing, _) => "Driver Missing",
+        (AppStatus::Error(_), _) => "Error",
     }
 }
 
-fn status_menu_text(status: &AppStatus) -> String {
-    format!("{} — {}", branding::APP_NAME, status_short_label(status))
+fn status_menu_text(status: &AppStatus, low_power: bool) -> String {
+    format!(
+        "{} — {}",
+        branding::APP_NAME,
+        status_short_label(status, low_power)
+    )
 }
 
-fn status_tooltip(status: &AppStatus) -> String {
+fn status_tooltip(status: &AppStatus, low_power: bool) -> String {
     match status {
         AppStatus::Error(msg) => format!("{}: Error ({msg})", branding::APP_NAME),
-        _ => format!("{}: {}", branding::APP_NAME, status_short_label(status)),
+        _ => format!(
+            "{}: {}",
+            branding::APP_NAME,
+            status_short_label(status, low_power)
+        ),
     }
 }
 
@@ -300,16 +315,17 @@ fn bypass_menu_text(status: &AppStatus) -> String {
     }
 }
 
-fn status_icon_rgb(status: &AppStatus) -> [u8; 3] {
-    match status {
-        AppStatus::Active => [0x22, 0xC5, 0x5E],   // Green
-        AppStatus::Bypassed => [0xF5, 0x9E, 0x0B], // Amber
-        AppStatus::DriverMissing | AppStatus::Error(_) => [0xEF, 0x44, 0x44], // Red
+fn status_icon_rgb(status: &AppStatus, low_power: bool) -> [u8; 3] {
+    match (status, low_power) {
+        (AppStatus::Active, true) => [0x3B, 0x82, 0xF6], // Blue (Low Power)
+        (AppStatus::Active, false) => [0x22, 0xC5, 0x5E], // Green (Full Quality)
+        (AppStatus::Bypassed, _) => [0xF5, 0x9E, 0x0B],  // Amber/Orange
+        (AppStatus::DriverMissing | AppStatus::Error(_), _) => [0xEF, 0x44, 0x44], // Red
     }
 }
 
-fn build_status_icon(status: &AppStatus) -> Result<Icon, String> {
-    let rgba = generate_icon_rgba(status_icon_rgb(status), ICON_SIZE);
+fn build_status_icon(status: &AppStatus, low_power: bool) -> Result<Icon, String> {
+    let rgba = generate_icon_rgba(status_icon_rgb(status, low_power), ICON_SIZE);
     Icon::from_rgba(rgba, ICON_SIZE, ICON_SIZE)
         .map_err(|err| format!("failed to build tray icon bitmap: {err}"))
 }
@@ -387,13 +403,21 @@ mod tests {
 
     #[test]
     fn generated_icons_have_expected_size_and_distinct_status_colors() {
-        let active = generate_icon_rgba(status_icon_rgb(&AppStatus::Active), ICON_SIZE);
-        let bypassed = generate_icon_rgba(status_icon_rgb(&AppStatus::Bypassed), ICON_SIZE);
-        let missing = generate_icon_rgba(status_icon_rgb(&AppStatus::DriverMissing), ICON_SIZE);
-        let err = generate_icon_rgba(status_icon_rgb(&AppStatus::Error("boom".into())), ICON_SIZE);
+        let active = generate_icon_rgba(status_icon_rgb(&AppStatus::Active, false), ICON_SIZE);
+        let low_power = generate_icon_rgba(status_icon_rgb(&AppStatus::Active, true), ICON_SIZE);
+        let bypassed = generate_icon_rgba(status_icon_rgb(&AppStatus::Bypassed, false), ICON_SIZE);
+        let bypassed_lp =
+            generate_icon_rgba(status_icon_rgb(&AppStatus::Bypassed, true), ICON_SIZE);
+        let missing =
+            generate_icon_rgba(status_icon_rgb(&AppStatus::DriverMissing, false), ICON_SIZE);
+        let err = generate_icon_rgba(
+            status_icon_rgb(&AppStatus::Error("boom".into()), true),
+            ICON_SIZE,
+        );
 
         let expected_len = (ICON_SIZE * ICON_SIZE * 4) as usize;
         assert_eq!(active.len(), expected_len);
+        assert_eq!(low_power.len(), expected_len);
         assert_eq!(bypassed.len(), expected_len);
         assert_eq!(missing.len(), expected_len);
         assert_eq!(err.len(), expected_len);
@@ -403,17 +427,43 @@ mod tests {
         let center_idx = (((ICON_SIZE / 2) * ICON_SIZE + (ICON_SIZE / 2)) * 4) as usize;
         assert_eq!(active[center_idx + 3], 255);
 
+        assert_ne!(active, low_power);
         assert_ne!(active, bypassed);
+        assert_ne!(low_power, bypassed);
         assert_ne!(active, missing);
+        assert_ne!(low_power, missing);
         assert_ne!(bypassed, missing);
+        assert_eq!(bypassed, bypassed_lp);
         assert_eq!(missing, err);
+
+        assert_eq!(
+            status_icon_rgb(&AppStatus::Active, false),
+            [0x22, 0xC5, 0x5E]
+        );
+        assert_eq!(
+            status_icon_rgb(&AppStatus::Active, true),
+            [0x3B, 0x82, 0xF6]
+        );
+        assert_eq!(
+            status_icon_rgb(&AppStatus::Bypassed, true),
+            [0xF5, 0x9E, 0x0B]
+        );
     }
 
     #[test]
     fn status_labels_and_tooltips_include_branding() {
-        let active = status_tooltip(&AppStatus::Active);
+        let active = status_tooltip(&AppStatus::Active, false);
         assert!(active.contains(branding::APP_NAME));
         assert!(active.contains("Active"));
+        assert!(!active.contains("Low Power"));
+
+        let lp = status_tooltip(&AppStatus::Active, true);
+        assert!(lp.contains(branding::APP_NAME));
+        assert!(lp.contains("Low Power"));
+
+        let lp_menu = status_menu_text(&AppStatus::Active, true);
+        assert!(lp_menu.contains("Low Power"));
+
         assert_eq!(
             bypass_menu_text(&AppStatus::Active),
             format!("Bypass Noise Cleanup ({BYPASS_SHORTCUT_LABEL})")

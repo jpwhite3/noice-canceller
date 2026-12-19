@@ -13,6 +13,15 @@ const HUD_WIDTH: f64 = 228.0;
 const HUD_HEIGHT: f64 = 38.0;
 const HUD_TOP_GAP: f64 = 8.0;
 
+/// Returns the HUD label text and accent RGB color for the active/low-power state.
+pub fn hud_appearance(active: bool, low_power: bool) -> (&'static str, [u8; 3]) {
+    match (active, low_power) {
+        (true, true) => ("Low Power On", [0x3B, 0x82, 0xF6]), // Blue
+        (true, false) => ("Noise Cleanup On", [0x10, 0xB9, 0x81]), // Emerald
+        (false, _) => ("Bypassed", [0xF5, 0x9E, 0x0B]),       // Amber/Orange
+    }
+}
+
 /// Computes the HUD opacity `[0.0, 1.0]` for the elapsed display duration.
 ///
 /// Returns `None` once the animation has completed and the HUD should hide.
@@ -155,48 +164,24 @@ mod platform {
             })
         }
 
-        pub fn show(&mut self, active: bool) {
+        pub fn show(&mut self, active: bool, low_power: bool) {
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };
 
-            let (text, accent) = if active {
-                (
-                    "Noise Cleanup On",
-                    NSColor::colorWithSRGBRed_green_blue_alpha(
-                        0x10 as f64 / 255.0,
-                        0xB9 as f64 / 255.0,
-                        0x81 as f64 / 255.0,
-                        1.0,
-                    ),
-                )
-            } else {
-                (
-                    "Bypassed",
-                    NSColor::colorWithSRGBRed_green_blue_alpha(
-                        0xF5 as f64 / 255.0,
-                        0x9E as f64 / 255.0,
-                        0x0B as f64 / 255.0,
-                        1.0,
-                    ),
-                )
-            };
-
-            let border = if active {
-                NSColor::colorWithSRGBRed_green_blue_alpha(
-                    0x10 as f64 / 255.0,
-                    0xB9 as f64 / 255.0,
-                    0x81 as f64 / 255.0,
-                    0.55,
-                )
-            } else {
-                NSColor::colorWithSRGBRed_green_blue_alpha(
-                    0xF5 as f64 / 255.0,
-                    0x9E as f64 / 255.0,
-                    0x0B as f64 / 255.0,
-                    0.55,
-                )
-            };
+            let (text, [r, g, b]) = hud_appearance(active, low_power);
+            let accent = NSColor::colorWithSRGBRed_green_blue_alpha(
+                r as f64 / 255.0,
+                g as f64 / 255.0,
+                b as f64 / 255.0,
+                1.0,
+            );
+            let border = NSColor::colorWithSRGBRed_green_blue_alpha(
+                r as f64 / 255.0,
+                g as f64 / 255.0,
+                b as f64 / 255.0,
+                0.55,
+            );
 
             self.dot.setFillColor(&accent);
             self.pill.setBorderColor(&border);
@@ -276,7 +261,7 @@ mod platform {
             Some(Self)
         }
 
-        pub fn show(&mut self, _active: bool) {}
+        pub fn show(&mut self, _active: bool, _low_power: bool) {}
 
         pub fn tick(&mut self) -> bool {
             false
@@ -299,9 +284,10 @@ impl BypassHud {
         platform::NativeHud::new().map(|inner| Self { inner })
     }
 
-    /// Shows the HUD pill for `active = true` ("Noise Cleanup On") or `false` ("Bypassed").
-    pub fn show(&mut self, active: bool) {
-        self.inner.show(active);
+    /// Shows the HUD pill for Full Quality (`active=true, low_power=false`),
+    /// Low Power (`active=true, low_power=true`), or Bypassed (`active=false`).
+    pub fn show(&mut self, active: bool, low_power: bool) {
+        self.inner.show(active, low_power);
     }
 
     /// Advances fade animation; returns `true` while the HUD remains visible.
@@ -333,5 +319,24 @@ mod tests {
 
         assert_eq!(compute_hud_alpha(FADE_IN + HOLD + FADE_OUT), None);
         assert_eq!(compute_hud_alpha(Duration::from_secs(5)), None);
+    }
+
+    #[test]
+    fn hud_appearance_distinguishes_full_quality_low_power_and_bypassed() {
+        let (full_txt, full_rgb) = hud_appearance(true, false);
+        let (lp_txt, lp_rgb) = hud_appearance(true, true);
+        let (byp_txt, byp_rgb) = hud_appearance(false, false);
+        let (byp_lp_txt, byp_lp_rgb) = hud_appearance(false, true);
+
+        assert_eq!(full_txt, "Noise Cleanup On");
+        assert_eq!(lp_txt, "Low Power On");
+        assert_eq!(byp_txt, "Bypassed");
+        assert_eq!(byp_lp_txt, "Bypassed");
+
+        assert_ne!(full_rgb, lp_rgb);
+        assert_ne!(lp_rgb, byp_rgb);
+        assert_ne!(full_rgb, byp_rgb);
+        assert_eq!(byp_rgb, byp_lp_rgb);
+        assert_eq!(lp_rgb, [0x3B, 0x82, 0xF6]);
     }
 }

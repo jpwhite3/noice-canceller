@@ -9,7 +9,7 @@ use egui::{Color32, RichText, Ui, Vec2};
 use crate::controller::{AppController, AppStatus};
 use crate::hotkey::BYPASS_SHORTCUT_LABEL;
 use crate::widgets::{
-    self, card, card_divider, AMBER, AMBER_BORDER, CARD_BORDER, EMERALD, EMERALD_BRIGHT, RED,
+    self, card, card_divider, AMBER, AMBER_BORDER, BLUE, CARD_BORDER, EMERALD, EMERALD_BRIGHT, RED,
     RED_BORDER, SLATE_INPUT, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 
@@ -42,6 +42,7 @@ const METER_MIN_DB: f32 = -60.0;
 const METER_MAX_DB: f32 = 0.0;
 
 const COLOR_GREEN: Color32 = EMERALD_BRIGHT;
+const COLOR_BLUE: Color32 = BLUE;
 const COLOR_AMBER: Color32 = AMBER;
 const COLOR_RED: Color32 = RED;
 
@@ -112,12 +113,13 @@ pub fn status_label_and_color(status: &AppStatus) -> (&'static str, Color32) {
     }
 }
 
-fn status_subtitle(status: &AppStatus) -> (&'static str, Color32) {
-    match status {
-        AppStatus::Active => ("Active · Cleaning audio", COLOR_GREEN),
-        AppStatus::Bypassed => ("Bypassed · Raw mic audio", COLOR_AMBER),
-        AppStatus::DriverMissing => ("Virtual mic driver not installed", COLOR_AMBER),
-        AppStatus::Error(_) => ("Audio device error", COLOR_RED),
+fn status_subtitle(status: &AppStatus, low_power: bool) -> (&'static str, Color32) {
+    match (status, low_power) {
+        (AppStatus::Active, true) => ("Active · Low Power (RNNoise)", COLOR_BLUE),
+        (AppStatus::Active, false) => ("Active · Cleaning audio", COLOR_GREEN),
+        (AppStatus::Bypassed, _) => ("Bypassed · Raw mic audio", COLOR_AMBER),
+        (AppStatus::DriverMissing, _) => ("Virtual mic driver not installed", COLOR_AMBER),
+        (AppStatus::Error(_), _) => ("Audio device error", COLOR_RED),
     }
 }
 
@@ -138,6 +140,7 @@ pub fn render_popover_with_state(
     let status = controller.status();
     let params = controller.current_params();
     let meters = controller.meters();
+    let low_power = controller.low_power_active();
     ui_state.advance(meters);
 
     let mut quit_clicked = false;
@@ -152,14 +155,15 @@ pub fn render_popover_with_state(
                 controller,
                 &status,
                 params.bypass,
+                low_power,
                 ui_state.hotkey_pulse,
             );
 
             render_status_banners(ui, controller, &status);
 
-            render_io_card(ui, controller, &status, ui_state);
+            render_io_card(ui, controller, &status, low_power, ui_state);
 
-            render_processing_card(ui, controller, &params);
+            render_processing_card(ui, controller, &params, low_power);
 
             render_monitor_card(ui, controller);
 
@@ -174,9 +178,11 @@ fn render_hero_header(
     controller: &mut AppController,
     status: &AppStatus,
     bypass: bool,
+    low_power: bool,
     hotkey_pulse: f32,
 ) {
-    let (subtitle, color) = status_subtitle(status);
+    let (subtitle, color) = status_subtitle(status, low_power);
+    let active_toggle_color = if low_power { BLUE } else { EMERALD };
 
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
@@ -200,7 +206,7 @@ fn render_hero_header(
             let toggle = widgets::pill_toggle(
                 ui,
                 &mut active,
-                EMERALD,
+                active_toggle_color,
                 AMBER.gamma_multiply(0.55),
                 Vec2::new(42.0, 24.0),
             )
@@ -278,6 +284,7 @@ fn render_io_card(
     ui: &mut Ui,
     controller: &mut AppController,
     status: &AppStatus,
+    low_power: bool,
     ui_state: &StudioUiState,
 ) {
     let inputs: Vec<(String, String, bool)> = controller
@@ -309,10 +316,11 @@ fn render_io_card(
         .unwrap_or("Driver Missing");
 
     let driver_missing = matches!(status, AppStatus::DriverMissing);
-    let out_accent = match status {
-        AppStatus::Active => EMERALD_BRIGHT,
-        AppStatus::Bypassed => AMBER,
-        AppStatus::DriverMissing | AppStatus::Error(_) => SLATE_INPUT,
+    let out_accent = match (status, low_power) {
+        (AppStatus::Active, true) => BLUE,
+        (AppStatus::Active, false) => EMERALD_BRIGHT,
+        (AppStatus::Bypassed, _) => AMBER,
+        (AppStatus::DriverMissing | AppStatus::Error(_), _) => SLATE_INPUT,
     };
 
     let mut next_input: Option<InputChoice> = None;
@@ -460,6 +468,7 @@ fn render_processing_card(
     ui: &mut Ui,
     controller: &mut AppController,
     params: &audio_engine::params::DspParams,
+    low_power: bool,
 ) {
     let mut cleanup_pct = params.cleanup_pct;
     let mut hum_cut = params.hum_cut;
@@ -468,7 +477,13 @@ fn render_processing_card(
     let mut mode = params.mode;
     let mut changed = false;
 
-    let accent = if params.bypass { SLATE_INPUT } else { EMERALD };
+    let accent = if params.bypass {
+        SLATE_INPUT
+    } else if low_power {
+        BLUE
+    } else {
+        EMERALD
+    };
 
     card(ui, CARD_BORDER, |ui| {
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
@@ -605,10 +620,10 @@ fn render_processing_card(
         ui.add_space(3.0);
 
         // Low Power Mode toggle (always accessible on demand; auto-enables on battery).
-        let mut low_power = controller.low_power_active();
+        let mut lp_enabled = low_power;
         let on_battery = controller.on_battery();
         let is_auto = controller.low_power_is_auto();
-        let lp_subtitle = match (low_power, on_battery, is_auto) {
+        let lp_subtitle = match (lp_enabled, on_battery, is_auto) {
             (true, true, true) => "RNNoise · Auto (on battery)",
             (true, _, false) => "RNNoise · Manual",
             (false, false, true) => "Auto on battery · RNNoise",
@@ -620,8 +635,8 @@ fn render_processing_card(
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
                 ui.label(RichText::new("Low Power").size(12.5).color(TEXT_PRIMARY));
-                ui.label(RichText::new(lp_subtitle).size(10.0).color(if low_power {
-                    EMERALD
+                ui.label(RichText::new(lp_subtitle).size(10.0).color(if lp_enabled {
+                    BLUE
                 } else {
                     TEXT_MUTED
                 }));
@@ -629,8 +644,8 @@ fn render_processing_card(
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let toggle = widgets::pill_toggle(
                     ui,
-                    &mut low_power,
-                    EMERALD,
+                    &mut lp_enabled,
+                    BLUE,
                     Color32::from_rgb(0x28, 0x33, 0x45),
                     Vec2::new(36.0, 20.0),
                 )
@@ -858,6 +873,22 @@ mod tests {
         assert_eq!(bypass_col, COLOR_AMBER);
         assert_eq!(missing_col, COLOR_RED);
         assert_eq!(err_col, COLOR_RED);
+    }
+
+    #[test]
+    fn status_subtitle_uses_blue_for_low_power_and_amber_for_bypassed() {
+        let (full_lbl, full_col) = status_subtitle(&AppStatus::Active, false);
+        let (lp_lbl, lp_col) = status_subtitle(&AppStatus::Active, true);
+        let (byp_lbl, byp_col) = status_subtitle(&AppStatus::Bypassed, true);
+
+        assert_eq!(full_col, COLOR_GREEN);
+        assert_eq!(lp_col, COLOR_BLUE);
+        assert_eq!(byp_col, COLOR_AMBER);
+        assert_ne!(full_col, lp_col);
+        assert_ne!(lp_col, byp_col);
+        assert!(full_lbl.contains("Active"));
+        assert!(lp_lbl.contains("Low Power"));
+        assert!(byp_lbl.contains("Bypassed"));
     }
 
     #[test]

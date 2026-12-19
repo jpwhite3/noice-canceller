@@ -16,6 +16,7 @@ pub const TRACK_BG: Color32 = Color32::from_rgb(0x0A, 0x0F, 0x1A);
 pub const EMERALD: Color32 = Color32::from_rgb(0x10, 0xB9, 0x81);
 pub const EMERALD_BRIGHT: Color32 = Color32::from_rgb(0x22, 0xC5, 0x5E);
 pub const TEAL: Color32 = Color32::from_rgb(0x14, 0xB8, 0xA6);
+pub const BLUE: Color32 = Color32::from_rgb(0x3B, 0x82, 0xF6);
 pub const AMBER: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
 pub const AMBER_BORDER: Color32 = Color32::from_rgb(0x78, 0x4D, 0x11);
 pub const RED: Color32 = Color32::from_rgb(0xEF, 0x44, 0x44);
