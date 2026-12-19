@@ -32,6 +32,7 @@ struct NoiceCancellerApp {
     hotkey_init_attempted: bool,
     hotkey_error: Option<String>,
     window_visible: bool,
+    initial_hide_pending: bool,
     opened_at: Option<Instant>,
     last_auto_hide: Option<Instant>,
     quitting: bool,
@@ -40,6 +41,9 @@ struct NoiceCancellerApp {
 impl NoiceCancellerApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         widgets::apply_studio_theme(&cc.egui_ctx);
+        // Hide immediately on frame 0 so macOS/winit doesn't leave the window visible at launch.
+        cc.egui_ctx
+            .send_viewport_cmd(egui::ViewportCommand::Visible(false));
         let controller = AppController::new(ProfileStore::default_path());
         Self {
             controller,
@@ -51,6 +55,7 @@ impl NoiceCancellerApp {
             hotkey_init_attempted: false,
             hotkey_error: None,
             window_visible: false,
+            initial_hide_pending: true,
             opened_at: None,
             last_auto_hide: None,
             quitting: false,
@@ -90,8 +95,15 @@ impl NoiceCancellerApp {
         }
         self.tray_init_attempted = true;
         match TrayHandle::new(self.controller.status()) {
-            Ok(handle) => self.tray = Some(handle),
+            Ok(handle) => {
+                self.tray = Some(handle);
+                if self.initial_hide_pending && !self.window_visible {
+                    self.initial_hide_pending = false;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                }
+            }
             Err(err) => {
+                self.initial_hide_pending = false;
                 self.tray_error = Some(err);
                 self.show_popover(ctx);
             }
