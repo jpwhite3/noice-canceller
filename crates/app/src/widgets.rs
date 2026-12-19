@@ -1,0 +1,578 @@
+//! Custom Studio Control Center theme tokens and painted `egui` widgets.
+
+use egui::{
+    pos2, vec2, Align2, Color32, Context, CornerRadius, FontId, Frame, Margin, Rect, Response,
+    RichText, Sense, Shadow, Stroke, StrokeKind, Ui, Vec2,
+};
+
+// Palette aligned with `assets/AppIcon.icns` and `assets/social-preview.png`.
+pub const CANVAS: Color32 = Color32::from_rgb(0x0C, 0x11, 0x1C);
+pub const CARD_BG: Color32 = Color32::from_rgb(0x14, 0x1C, 0x2B);
+pub const CARD_BG_ELEVATED: Color32 = Color32::from_rgb(0x1C, 0x26, 0x39);
+pub const CARD_BORDER: Color32 = Color32::from_rgba_premultiplied(0x1E, 0x27, 0x36, 0xFF);
+pub const HAIRLINE: Color32 = Color32::from_rgba_premultiplied(0x28, 0x33, 0x45, 0xFF);
+pub const TRACK_BG: Color32 = Color32::from_rgb(0x0A, 0x0F, 0x1A);
+
+pub const EMERALD: Color32 = Color32::from_rgb(0x10, 0xB9, 0x81);
+pub const EMERALD_BRIGHT: Color32 = Color32::from_rgb(0x22, 0xC5, 0x5E);
+pub const TEAL: Color32 = Color32::from_rgb(0x14, 0xB8, 0xA6);
+pub const AMBER: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
+pub const AMBER_BORDER: Color32 = Color32::from_rgb(0x78, 0x4D, 0x11);
+pub const RED: Color32 = Color32::from_rgb(0xEF, 0x44, 0x44);
+pub const RED_BORDER: Color32 = Color32::from_rgb(0x7F, 0x1D, 0x1D);
+pub const SLATE_INPUT: Color32 = Color32::from_rgb(0x64, 0x74, 0x8B);
+
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x64, 0x74, 0x8B);
+
+/// Applies the signature dark slate Studio theme globally to `ctx`.
+pub fn apply_studio_theme(ctx: &Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = CANVAS;
+    visuals.window_fill = CARD_BG_ELEVATED;
+    visuals.extreme_bg_color = TRACK_BG;
+    visuals.faint_bg_color = CARD_BG;
+    visuals.override_text_color = Some(TEXT_PRIMARY);
+    visuals.selection.bg_fill = EMERALD.gamma_multiply(0.32);
+    visuals.selection.stroke = Stroke::new(1.0, EMERALD);
+    visuals.hyperlink_color = TEAL;
+
+    visuals.window_corner_radius = CornerRadius::same(10);
+    visuals.window_stroke = Stroke::new(1.0, HAIRLINE);
+    visuals.window_shadow = Shadow {
+        offset: [0, 8],
+        blur: 24,
+        spread: 0,
+        color: Color32::from_black_alpha(140),
+    };
+    visuals.popup_shadow = Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 0,
+        color: Color32::from_black_alpha(160),
+    };
+
+    let radius_ctrl = CornerRadius::same(7);
+    visuals.widgets.noninteractive.bg_fill = CARD_BG;
+    visuals.widgets.noninteractive.weak_bg_fill = CARD_BG;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, CARD_BORDER);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_SECONDARY);
+    visuals.widgets.noninteractive.corner_radius = radius_ctrl;
+
+    visuals.widgets.inactive.bg_fill = CARD_BG_ELEVATED;
+    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x18, 0x22, 0x33);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, HAIRLINE);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.inactive.corner_radius = radius_ctrl;
+
+    visuals.widgets.hovered.bg_fill = Color32::from_rgb(0x23, 0x30, 0x47);
+    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x23, 0x30, 0x47);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x3B, 0x4D, 0x6B));
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.hovered.corner_radius = radius_ctrl;
+
+    visuals.widgets.active.bg_fill = Color32::from_rgb(0x2A, 0x39, 0x54);
+    visuals.widgets.active.weak_bg_fill = Color32::from_rgb(0x2A, 0x39, 0x54);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, EMERALD);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.active.corner_radius = radius_ctrl;
+
+    visuals.widgets.open.bg_fill = Color32::from_rgb(0x23, 0x30, 0x47);
+    visuals.widgets.open.weak_bg_fill = Color32::from_rgb(0x23, 0x30, 0x47);
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0, EMERALD.gamma_multiply(0.75));
+    visuals.widgets.open.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.open.corner_radius = radius_ctrl;
+
+    ctx.set_visuals(visuals);
+
+    let mut style = (*ctx.global_style()).clone();
+    style.spacing.item_spacing = vec2(6.0, 6.0);
+    style.spacing.button_padding = vec2(8.0, 4.0);
+    style.spacing.menu_margin = Margin::same(6);
+    style.spacing.window_margin = Margin::same(12);
+    style.spacing.scroll = egui::style::ScrollStyle::floating();
+    style.interaction.tooltip_delay = 0.35;
+    ctx.set_global_style(style);
+}
+
+/// Renders a rounded card group with a crisp 1 px hairline border.
+pub fn card(ui: &mut Ui, border_color: Color32, add_contents: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .fill(CARD_BG)
+        .stroke(Stroke::new(1.0, border_color))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add_contents(ui);
+        });
+}
+
+/// Draws a subtle card-internal horizontal hairline divider.
+pub fn card_divider(ui: &mut Ui) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
+    ui.painter().hline(
+        rect.left()..=rect.right(),
+        rect.center().y,
+        Stroke::new(1.0, CARD_BORDER),
+    );
+}
+
+/// Draws a subtle compact pill button for secondary actions (`Retry`, `Refresh`).
+pub fn soft_button(ui: &mut Ui, label: &str, accent: Color32) -> Response {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), FontId::proportional(11.5), TEXT_PRIMARY);
+    let size = vec2(galley.size().x + 18.0, 22.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let bg = if resp.is_pointer_button_down_on() {
+        accent.gamma_multiply(0.32)
+    } else if resp.hovered() {
+        accent.gamma_multiply(0.24)
+    } else {
+        accent.gamma_multiply(0.14)
+    };
+    let painter = ui.painter();
+    let radius = CornerRadius::same(11);
+    painter.rect_filled(rect, radius, bg);
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0, accent.gamma_multiply(0.45)),
+        StrokeKind::Inside,
+    );
+    painter.galley(rect.center() - galley.size() * 0.5, galley, TEXT_PRIMARY);
+    resp
+}
+
+/// Renders an animated macOS-style pill toggle switch.
+pub fn pill_toggle(
+    ui: &mut Ui,
+    on: &mut bool,
+    on_color: Color32,
+    off_color: Color32,
+    size: Vec2,
+) -> Response {
+    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+
+    let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.14);
+    let painter = ui.painter();
+    let corner = CornerRadius::same((size.y * 0.5).round() as u8);
+
+    let bg = lerp_color(off_color, on_color, t);
+    let stroke_col = if resp.hovered() {
+        lerp_color(Color32::from_rgb(0x47, 0x55, 0x69), on_color, t)
+    } else {
+        lerp_color(HAIRLINE, on_color.gamma_multiply(0.9), t)
+    };
+
+    if t > 0.05 {
+        let glow_rect = rect.expand(2.5);
+        painter.rect_filled(
+            glow_rect,
+            CornerRadius::same(((size.y + 5.0) * 0.5).round() as u8),
+            on_color.gamma_multiply(0.16 * t),
+        );
+    }
+
+    painter.rect_filled(rect, corner, bg);
+    painter.rect_stroke(
+        rect,
+        corner,
+        Stroke::new(1.0, stroke_col),
+        StrokeKind::Inside,
+    );
+
+    let pad = 2.5;
+    let knob_r = (size.y - pad * 2.0) * 0.5;
+    let min_x = rect.left() + pad + knob_r;
+    let max_x = rect.right() - pad - knob_r;
+    let knob_center = pos2(min_x + (max_x - min_x) * t, rect.center().y);
+
+    // Subtle knob drop shadow.
+    painter.circle_filled(
+        knob_center + vec2(0.0, 1.0),
+        knob_r,
+        Color32::from_black_alpha(70),
+    );
+    painter.circle_filled(knob_center, knob_r, Color32::WHITE);
+
+    resp
+}
+
+/// Renders a crisp macOS segmented pill control with a smooth sliding thumb.
+///
+/// Each option tuple is `(value, label, tooltip)`.
+pub fn segmented_control<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id_salt: &str,
+    current: &mut T,
+    options: &[(T, &str, &str)],
+    height: f32,
+    width: f32,
+) -> bool {
+    if options.is_empty() {
+        return false;
+    }
+
+    let (outer, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let seg_count = options.len();
+    let pad = 2.0;
+    let seg_w = (outer.width() - pad * 2.0) / seg_count as f32;
+    let outer_radius = CornerRadius::same((height * 0.5).min(8.0).round() as u8);
+    let inner_radius = CornerRadius::same(((height - pad * 2.0) * 0.5).min(6.0).round() as u8);
+
+    let painter = ui.painter();
+    painter.rect_filled(outer, outer_radius, TRACK_BG);
+    painter.rect_stroke(
+        outer,
+        outer_radius,
+        Stroke::new(1.0, CARD_BORDER),
+        StrokeKind::Inside,
+    );
+
+    let active_idx = options
+        .iter()
+        .position(|(val, _, _)| val == current)
+        .unwrap_or(0);
+    let anim_id = ui.make_persistent_id(id_salt);
+    let anim_pos = ui
+        .ctx()
+        .animate_value_with_time(anim_id, active_idx as f32, 0.14);
+
+    let thumb_rect = Rect::from_min_size(
+        pos2(outer.left() + pad + anim_pos * seg_w, outer.top() + pad),
+        vec2(seg_w, height - pad * 2.0),
+    );
+    painter.rect_filled(thumb_rect, inner_radius, CARD_BG_ELEVATED);
+    painter.rect_stroke(
+        thumb_rect,
+        inner_radius,
+        Stroke::new(1.0, Color32::from_white_alpha(28)),
+        StrokeKind::Inside,
+    );
+
+    let mut changed = false;
+    for (idx, (val, label, tooltip)) in options.iter().enumerate() {
+        let seg_rect = Rect::from_min_size(
+            pos2(outer.left() + pad + idx as f32 * seg_w, outer.top() + pad),
+            vec2(seg_w, height - pad * 2.0),
+        );
+        let resp = ui.interact(seg_rect, anim_id.with(idx), Sense::click());
+        let is_selected = *val == *current;
+        let text_color = if is_selected {
+            TEXT_PRIMARY
+        } else if resp.hovered() {
+            Color32::from_rgb(0xCB, 0xD5, 0xE1)
+        } else {
+            TEXT_SECONDARY
+        };
+
+        painter.text(
+            seg_rect.center(),
+            Align2::CENTER_CENTER,
+            *label,
+            FontId::proportional(11.5),
+            text_color,
+        );
+
+        let resp = if tooltip.is_empty() {
+            resp
+        } else {
+            resp.on_hover_text(*tooltip)
+        };
+        if resp.clicked() && !is_selected {
+            *current = *val;
+            changed = true;
+        }
+    }
+
+    changed
+}
+
+/// Renders a sleek capsule slider with a filled accent track and floating circular thumb.
+pub fn capsule_slider(
+    ui: &mut Ui,
+    id_salt: &str,
+    value: &mut f32,
+    min: f32,
+    max: f32,
+    accent: Color32,
+) -> Response {
+    let width = ui.available_width().max(60.0);
+    let height = 18.0;
+    let id = ui.make_persistent_id(id_salt);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let mut resp = ui.interact(rect, id, Sense::click_and_drag());
+
+    let thumb_r = 7.0_f32;
+    let track_h = 6.0_f32;
+    let usable_left = rect.left() + thumb_r;
+    let usable_right = rect.right() - thumb_r;
+    let usable_w = (usable_right - usable_left).max(1.0);
+
+    if resp.clicked() || resp.dragged() {
+        if let Some(pointer) = resp.interact_pointer_pos() {
+            let frac = ((pointer.x - usable_left) / usable_w).clamp(0.0, 1.0);
+            let next = (min + frac * (max - min)).round();
+            if (next - *value).abs() > f32::EPSILON {
+                *value = next;
+                resp.mark_changed();
+            }
+        }
+    }
+
+    let frac = ((*value - min) / (max - min).max(1e-6)).clamp(0.0, 1.0);
+    let thumb_x = usable_left + usable_w * frac;
+    let center_y = rect.center().y;
+
+    let painter = ui.painter();
+    let track_rect = Rect::from_min_max(
+        pos2(rect.left(), center_y - track_h * 0.5),
+        pos2(rect.right(), center_y + track_h * 0.5),
+    );
+    let track_radius = CornerRadius::same(3);
+    painter.rect_filled(track_rect, track_radius, TRACK_BG);
+    painter.rect_stroke(
+        track_rect,
+        track_radius,
+        Stroke::new(1.0, CARD_BORDER),
+        StrokeKind::Inside,
+    );
+
+    if frac > 0.0 {
+        let fill_rect = Rect::from_min_max(
+            track_rect.min,
+            pos2(thumb_x.max(track_rect.left() + 3.0), track_rect.max.y),
+        );
+        painter.rect_filled(fill_rect, track_radius, accent);
+    }
+
+    let active_scale = if resp.dragged() {
+        1.12
+    } else if resp.hovered() {
+        1.06
+    } else {
+        1.0
+    };
+    let r = thumb_r * active_scale;
+    let center = pos2(thumb_x, center_y);
+
+    if resp.hovered() || resp.dragged() {
+        painter.circle_filled(center, r + 3.5, accent.gamma_multiply(0.22));
+    }
+    painter.circle_filled(center + vec2(0.0, 1.0), r, Color32::from_black_alpha(110));
+    painter.circle_filled(center, r, TEXT_PRIMARY);
+    painter.circle_stroke(center, r, Stroke::new(1.5, accent));
+
+    resp
+}
+
+/// Renders a crisp keyboard shortcut keycap badge (`⌃⌥B`) with optional activation pulse.
+pub fn keycap(ui: &mut Ui, label: &str, pulse: f32) {
+    let p = pulse.clamp(0.0, 1.0);
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), FontId::monospace(10.5), TEXT_SECONDARY);
+    let size = vec2(galley.size().x + 12.0, 20.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    let bg = lerp_color(CARD_BG_ELEVATED, EMERALD.gamma_multiply(0.35), p);
+    let border = lerp_color(HAIRLINE, EMERALD, p);
+    let text_col = lerp_color(TEXT_SECONDARY, TEXT_PRIMARY, p);
+
+    let painter = ui.painter();
+    let radius = CornerRadius::same(5);
+    painter.rect_filled(rect, radius, bg);
+    painter.rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
+    painter.galley(rect.center() - galley.size() * 0.5, galley, text_col);
+    resp.on_hover_text(format!("Global bypass shortcut ({label})"));
+}
+
+/// Ballistic meter smoother with instant-ish attack, gentle release, and falling peak hold.
+#[derive(Clone, Copy, Debug)]
+pub struct MeterBallistics {
+    pub rms_db: f32,
+    pub peak_hold_db: f32,
+    peak_hold_timer: f32,
+}
+
+impl Default for MeterBallistics {
+    fn default() -> Self {
+        Self {
+            rms_db: -60.0,
+            peak_hold_db: -60.0,
+            peak_hold_timer: 0.0,
+        }
+    }
+}
+
+impl MeterBallistics {
+    /// Advances smoothed RMS and peak-hold levels toward raw dBFS inputs.
+    pub fn update(&mut self, raw_rms_db: f32, raw_peak_db: f32, dt_secs: f32) {
+        let dt = dt_secs.clamp(0.001, 0.25);
+        let target_rms = if raw_rms_db.is_finite() {
+            raw_rms_db.clamp(-60.0, 0.0)
+        } else {
+            -60.0
+        };
+        let target_peak = if raw_peak_db.is_finite() {
+            raw_peak_db.clamp(-60.0, 0.0)
+        } else {
+            -60.0
+        };
+
+        // Fast attack (~35 ms feel), smooth release (~18 dB/s).
+        if target_rms >= self.rms_db {
+            let alpha = 1.0 - (-dt / 0.030).exp();
+            self.rms_db += (target_rms - self.rms_db) * alpha;
+        } else {
+            self.rms_db = (self.rms_db - dt * 42.0).max(target_rms);
+        }
+
+        // Peak-hold lingers briefly then glides down cleanly.
+        if target_peak >= self.peak_hold_db {
+            self.peak_hold_db = target_peak;
+            self.peak_hold_timer = 0.55;
+        } else if self.peak_hold_timer > 0.0 {
+            self.peak_hold_timer = (self.peak_hold_timer - dt).max(0.0);
+        } else {
+            self.peak_hold_db = (self.peak_hold_db - dt * 28.0).max(target_peak);
+        }
+    }
+}
+
+/// Formats a dBFS level concisely for tabular meter readouts.
+pub fn format_db_readout(db: f32) -> String {
+    if !db.is_finite() || db <= -59.5 {
+        "—".to_owned()
+    } else {
+        format!("{:.0} dB", db.clamp(-60.0, 0.0))
+    }
+}
+
+/// Renders a responsive-width studio meter with subtle dB ticks, peak-hold line, and readout.
+pub fn draw_studio_meter(
+    ui: &mut Ui,
+    rms_db: f32,
+    peak_hold_db: f32,
+    accent: Color32,
+    to_fraction: fn(f32) -> f32,
+) {
+    let total_w = ui.available_width();
+    let readout_w = 42.0;
+    let gap = 8.0;
+    let bar_w = (total_w - readout_w - gap).max(60.0);
+    let bar_h = 6.0;
+
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(bar_w, 12.0), Sense::hover());
+        let bar_rect = Rect::from_center_size(rect.center(), vec2(bar_w, bar_h));
+        let radius = CornerRadius::same(3);
+        let painter = ui.painter();
+
+        painter.rect_filled(bar_rect, radius, TRACK_BG);
+
+        let rms_frac = to_fraction(rms_db);
+        if rms_frac > 0.0 {
+            let fill_color = if rms_db >= -3.0 {
+                RED
+            } else if rms_db >= -12.0 {
+                AMBER
+            } else {
+                accent
+            };
+            let fill_w = (bar_rect.width() * rms_frac).max(3.0);
+            let fill_rect = Rect::from_min_size(bar_rect.min, vec2(fill_w, bar_rect.height()));
+            painter.rect_filled(fill_rect, radius, fill_color);
+        }
+
+        // Subtle reference ticks (-36, -18, -6 dBFS).
+        for tick_db in [-36.0_f32, -18.0, -6.0] {
+            let x = bar_rect.left() + bar_rect.width() * to_fraction(tick_db);
+            painter.line_segment(
+                [pos2(x, bar_rect.top()), pos2(x, bar_rect.bottom())],
+                Stroke::new(1.0, Color32::from_black_alpha(110)),
+            );
+        }
+
+        // Crisp peak-hold marker.
+        let peak_frac = to_fraction(peak_hold_db);
+        if peak_frac > 0.02 {
+            let peak_x = bar_rect.left() + bar_rect.width() * peak_frac;
+            let peak_col = if peak_hold_db >= -1.0 {
+                RED
+            } else {
+                Color32::from_white_alpha(220)
+            };
+            painter.line_segment(
+                [
+                    pos2(peak_x, bar_rect.top() - 1.5),
+                    pos2(peak_x, bar_rect.bottom() + 1.5),
+                ],
+                Stroke::new(1.5, peak_col),
+            );
+        }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let readout = format_db_readout(peak_hold_db);
+            let col = if peak_hold_db >= -1.0 {
+                RED
+            } else {
+                TEXT_MUTED
+            };
+            ui.add_sized(
+                [readout_w, 12.0],
+                egui::Label::new(RichText::new(readout).monospace().size(10.0).color(col)),
+            );
+        });
+    });
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgba_unmultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meter_ballistics_attacks_fast_and_decays_smoothly() {
+        let mut b = MeterBallistics::default();
+        b.update(-12.0, -6.0, 0.016);
+        assert!(b.rms_db > -50.0);
+        assert_eq!(b.peak_hold_db, -6.0);
+
+        // Peak stays held briefly after signal drops.
+        b.update(-60.0, -60.0, 0.10);
+        assert_eq!(b.peak_hold_db, -6.0);
+
+        // After hold expires, peak decays downward.
+        for _ in 0..8 {
+            b.update(-60.0, -60.0, 0.10);
+        }
+        assert!(b.peak_hold_db < -10.0);
+        assert!(b.rms_db <= -55.0);
+    }
+
+    #[test]
+    fn format_db_readout_handles_silence_and_values() {
+        assert_eq!(format_db_readout(-60.0), "—");
+        assert_eq!(format_db_readout(f32::NAN), "—");
+        assert_eq!(format_db_readout(-18.2), "-18 dB");
+        assert_eq!(format_db_readout(0.0), "0 dB");
+    }
+}

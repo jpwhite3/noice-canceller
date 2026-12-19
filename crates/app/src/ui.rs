@@ -1,15 +1,23 @@
-//! Compact `egui` popover control panel UI for NoiceCanceller.
+//! Studio Control Center popover UI for NoiceCanceller.
 
+use std::time::Instant;
+
+use audio_engine::branding;
 use audio_engine::params::{DenoiseMode, HumFrequency, MeterSnapshot, SharedMeters};
-use egui::{Color32, CornerRadius, Rect, RichText, Sense, Stroke, Vec2};
+use egui::{Color32, RichText, Ui, Vec2};
 
 use crate::controller::{AppController, AppStatus};
+use crate::hotkey::BYPASS_SHORTCUT_LABEL;
+use crate::widgets::{
+    self, card, card_divider, AMBER, AMBER_BORDER, CARD_BORDER, EMERALD, EMERALD_BRIGHT, RED,
+    RED_BORDER, SLATE_INPUT, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+};
 
 /// Default popover window width in logical points.
-pub const WINDOW_WIDTH: f32 = 340.0;
+pub const WINDOW_WIDTH: f32 = 360.0;
 
 /// Default popover window height in logical points.
-pub const WINDOW_HEIGHT: f32 = 412.0;
+pub const WINDOW_HEIGHT: f32 = 478.0;
 
 /// Formatted version/build string shown in the popover footer.
 pub fn build_version_label() -> String {
@@ -33,9 +41,56 @@ fn build_version_tooltip() -> String {
 const METER_MIN_DB: f32 = -60.0;
 const METER_MAX_DB: f32 = 0.0;
 
-const COLOR_GREEN: Color32 = Color32::from_rgb(0x22, 0xC5, 0x5E);
-const COLOR_AMBER: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
-const COLOR_RED: Color32 = Color32::from_rgb(0xEF, 0x44, 0x44);
+const COLOR_GREEN: Color32 = EMERALD_BRIGHT;
+const COLOR_AMBER: Color32 = AMBER;
+const COLOR_RED: Color32 = RED;
+
+/// Ephemeral UI animation state (meter ballistics and hotkey pulse).
+pub struct StudioUiState {
+    in_meter: widgets::MeterBallistics,
+    out_meter: widgets::MeterBallistics,
+    hotkey_pulse: f32,
+    last_frame: Instant,
+}
+
+impl Default for StudioUiState {
+    fn default() -> Self {
+        Self {
+            in_meter: widgets::MeterBallistics::default(),
+            out_meter: widgets::MeterBallistics::default(),
+            hotkey_pulse: 0.0,
+            last_frame: Instant::now(),
+        }
+    }
+}
+
+impl StudioUiState {
+    /// Briefly pulses the `⌃⌥B` keycap badge when the global shortcut fires.
+    pub fn trigger_hotkey_pulse(&mut self) {
+        self.hotkey_pulse = 1.0;
+    }
+
+    fn advance(&mut self, meters: MeterSnapshot) {
+        let now = Instant::now();
+        let dt = now
+            .saturating_duration_since(self.last_frame)
+            .as_secs_f32()
+            .clamp(0.001, 0.25);
+        self.last_frame = now;
+
+        self.in_meter.update(
+            SharedMeters::linear_to_db(meters.input_rms),
+            SharedMeters::linear_to_db(meters.input_peak),
+            dt,
+        );
+        self.out_meter.update(
+            SharedMeters::linear_to_db(meters.output_rms),
+            SharedMeters::linear_to_db(meters.output_peak),
+            dt,
+        );
+        self.hotkey_pulse = (self.hotkey_pulse - dt * 2.8).max(0.0);
+    }
+}
 
 /// Maps a dBFS level in `[-60.0, 0.0]` to a normalized `[0.0, 1.0]` bar fraction.
 ///
@@ -57,105 +112,142 @@ pub fn status_label_and_color(status: &AppStatus) -> (&'static str, Color32) {
     }
 }
 
-/// Renders the NoiceCanceller popover control panel against `controller`.
+fn status_subtitle(status: &AppStatus) -> (&'static str, Color32) {
+    match status {
+        AppStatus::Active => ("Active · Cleaning audio", COLOR_GREEN),
+        AppStatus::Bypassed => ("Bypassed · Raw mic audio", COLOR_AMBER),
+        AppStatus::DriverMissing => ("Virtual mic driver not installed", COLOR_AMBER),
+        AppStatus::Error(_) => ("Audio device error", COLOR_RED),
+    }
+}
+
+/// Renders the popover with default ephemeral UI state.
+pub fn render_popover(ui: &mut Ui, controller: &mut AppController) -> bool {
+    let mut state = StudioUiState::default();
+    render_popover_with_state(ui, controller, &mut state)
+}
+
+/// Renders the Studio Control Center popover with smooth animated meters and keycap feedback.
 ///
-/// Returns `true` if the user clicked the Quit button in the footer.
-pub fn render_popover(ui: &mut egui::Ui, controller: &mut AppController) -> bool {
+/// Returns `true` if the user clicked the Quit action in the footer.
+pub fn render_popover_with_state(
+    ui: &mut Ui,
+    controller: &mut AppController,
+    ui_state: &mut StudioUiState,
+) -> bool {
     let status = controller.status();
     let params = controller.current_params();
     let meters = controller.meters();
+    ui_state.advance(meters);
+
     let mut quit_clicked = false;
 
     egui::ScrollArea::vertical()
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 10.0);
 
-            render_top_bar(ui, controller, &status, params.bypass);
-            ui.separator();
+            render_hero_header(
+                ui,
+                controller,
+                &status,
+                params.bypass,
+                ui_state.hotkey_pulse,
+            );
 
             render_status_banners(ui, controller, &status);
 
-            render_device_selectors(ui, controller, &status);
-            render_meters(ui, meters);
-            ui.separator();
+            render_io_card(ui, controller, &status, ui_state);
 
-            render_dsp_controls(ui, controller, &params);
-            ui.separator();
+            render_processing_card(ui, controller, &params);
 
-            render_monitor_controls(ui, controller);
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                if ui.small_button("Quit").clicked() {
-                    quit_clicked = true;
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(build_version_label()).small().weak())
-                        .on_hover_text(build_version_tooltip());
-                });
-            });
+            render_monitor_card(ui, controller);
+
+            quit_clicked = render_footer(ui, controller);
         });
 
     quit_clicked
 }
 
-fn render_top_bar(
-    ui: &mut egui::Ui,
+fn render_hero_header(
+    ui: &mut Ui,
     controller: &mut AppController,
     status: &AppStatus,
     bypass: bool,
+    hotkey_pulse: f32,
 ) {
-    let (label, color) = status_label_and_color(status);
+    let (subtitle, color) = status_subtitle(status);
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new("●").color(color).size(13.0));
-        ui.label(RichText::new(label).strong().color(color));
-
-        ui.add_space(6.0);
-        let btn_text = if bypass { "Resume" } else { "Bypass" };
-        let btn = egui::Button::new(btn_text).selected(bypass);
-        if ui
-            .add(btn)
-            .on_hover_text(format!(
-                "Toggle bypass ({})",
-                crate::hotkey::BYPASS_SHORTCUT_LABEL
-            ))
-            .clicked()
-        {
-            controller.set_bypass(!bypass);
-        }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 2.0);
+            ui.label(
+                RichText::new(branding::APP_NAME)
+                    .size(16.0)
+                    .strong()
+                    .color(TEXT_PRIMARY),
+            );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(5.0, 0.0);
+                ui.label(RichText::new("●").size(9.0).color(color));
+                ui.label(RichText::new(subtitle).size(11.5).color(color));
+            });
+        });
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new("Profile: Auto").small().weak());
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
+            let mut active = !bypass;
+            let toggle = widgets::pill_toggle(
+                ui,
+                &mut active,
+                EMERALD,
+                AMBER.gamma_multiply(0.55),
+                Vec2::new(42.0, 24.0),
+            )
+            .on_hover_text(if bypass {
+                "Resume noise cleanup"
+            } else {
+                "Bypass noise cleanup"
+            });
+            if toggle.changed() {
+                controller.set_bypass(!active);
+            }
+
+            widgets::keycap(ui, BYPASS_SHORTCUT_LABEL, hotkey_pulse);
         });
     });
 }
 
-fn render_status_banners(ui: &mut egui::Ui, controller: &mut AppController, status: &AppStatus) {
+fn render_status_banners(ui: &mut Ui, controller: &mut AppController, status: &AppStatus) {
     if let AppStatus::Error(msg) = status {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(msg).small().color(COLOR_RED));
-        });
-        ui.horizontal(|ui| {
-            if ui.small_button("Retry").clicked() {
-                controller.retry_session();
-            }
-            if ui.small_button("Refresh").clicked() {
-                controller.refresh_devices();
-            }
+        card(ui, RED_BORDER, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            ui.label(RichText::new(msg).size(11.5).color(COLOR_RED));
+            ui.horizontal(|ui| {
+                if widgets::soft_button(ui, "Retry", COLOR_RED).clicked() {
+                    controller.retry_session();
+                }
+                if widgets::soft_button(ui, "Refresh", TEXT_SECONDARY).clicked() {
+                    controller.refresh_devices();
+                }
+            });
         });
     }
 
-    if let Some(warning) = controller.model_warning() {
-        ui.label(RichText::new(warning).small().color(COLOR_AMBER));
+    if let Some(warning) = controller.model_warning().map(str::to_owned) {
+        card(ui, AMBER_BORDER, |ui| {
+            ui.label(RichText::new(warning).size(11.0).color(COLOR_AMBER));
+        });
     }
 
-    if let Some(save_err) = controller.last_save_error() {
-        ui.label(
-            RichText::new(format!("Profile save failed: {save_err}"))
-                .small()
-                .color(COLOR_AMBER),
-        );
+    if let Some(save_err) = controller.last_save_error().map(str::to_owned) {
+        card(ui, AMBER_BORDER, |ui| {
+            ui.label(
+                RichText::new(format!("Profile save failed: {save_err}"))
+                    .size(11.0)
+                    .color(COLOR_AMBER),
+            );
+        });
     }
 }
 
@@ -182,7 +274,12 @@ fn input_combo_label(
     }
 }
 
-fn render_device_selectors(ui: &mut egui::Ui, controller: &mut AppController, status: &AppStatus) {
+fn render_io_card(
+    ui: &mut Ui,
+    controller: &mut AppController,
+    status: &AppStatus,
+    ui_state: &StudioUiState,
+) {
     let inputs: Vec<(String, String, bool)> = controller
         .inputs()
         .iter()
@@ -204,17 +301,49 @@ fn render_device_selectors(ui: &mut egui::Ui, controller: &mut AppController, st
         .map(|(_, name, _)| format!("System Default ({name})"))
         .unwrap_or_else(|| "System Default".to_owned());
 
+    let selected_out_id = controller.selected_output_id().map(str::to_owned);
+    let selected_out_name = selected_out_id
+        .as_deref()
+        .and_then(|id| outputs.iter().find(|(dev_id, _)| dev_id == id))
+        .map(|(_, name)| name.as_str())
+        .unwrap_or("Driver Missing");
+
+    let driver_missing = matches!(status, AppStatus::DriverMissing);
+    let out_accent = match status {
+        AppStatus::Active => EMERALD_BRIGHT,
+        AppStatus::Bypassed => AMBER,
+        AppStatus::DriverMissing | AppStatus::Error(_) => SLATE_INPUT,
+    };
+
     let mut next_input: Option<InputChoice> = None;
     let mut next_output: Option<String> = None;
+    let mut refresh_clicked = false;
 
-    egui::Grid::new("device_selectors_grid")
-        .num_columns(2)
-        .spacing([8.0, 6.0])
-        .show(ui, |ui| {
-            ui.label("Input:");
+    let border = if driver_missing {
+        AMBER_BORDER
+    } else {
+        CARD_BORDER
+    };
+
+    card(ui, border, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+
+        // Input row + live meter
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [30.0, 18.0],
+                egui::Label::new(
+                    RichText::new("IN")
+                        .monospace()
+                        .size(10.5)
+                        .strong()
+                        .color(TEXT_MUTED),
+                ),
+            );
+            let combo_w = (ui.available_width()).max(120.0);
             egui::ComboBox::from_id_salt("input_device_combo")
-                .width(228.0)
-                .selected_text(selected_in_label)
+                .width(combo_w)
+                .selected_text(RichText::new(selected_in_label).size(12.0))
                 .show_ui(ui, |ui| {
                     if ui
                         .selectable_label(follow_default, &default_option_label)
@@ -236,19 +365,43 @@ fn render_device_selectors(ui: &mut egui::Ui, controller: &mut AppController, st
                         }
                     }
                 });
-            ui.end_row();
+        });
 
-            let selected_out_id = controller.selected_output_id().map(str::to_owned);
-            let selected_out_name = selected_out_id
-                .as_deref()
-                .and_then(|id| outputs.iter().find(|(dev_id, _)| dev_id == id))
-                .map(|(_, name)| name.as_str())
-                .unwrap_or("Driver Missing");
+        ui.horizontal(|ui| {
+            ui.add_space(36.0);
+            widgets::draw_studio_meter(
+                ui,
+                ui_state.in_meter.rms_db,
+                ui_state.in_meter.peak_hold_db,
+                SLATE_INPUT,
+                meter_db_to_bar_fraction,
+            );
+        });
 
-            ui.label("Output:");
+        ui.add_space(1.0);
+        card_divider(ui);
+        ui.add_space(1.0);
+
+        // Output row + live meter
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [30.0, 18.0],
+                egui::Label::new(
+                    RichText::new("OUT")
+                        .monospace()
+                        .size(10.5)
+                        .strong()
+                        .color(if driver_missing { AMBER } else { TEXT_MUTED }),
+                ),
+            );
+            let combo_w = (ui.available_width()).max(120.0);
             egui::ComboBox::from_id_salt("output_device_combo")
-                .width(228.0)
-                .selected_text(selected_out_name)
+                .width(combo_w)
+                .selected_text(
+                    RichText::new(selected_out_name)
+                        .size(12.0)
+                        .color(if driver_missing { AMBER } else { TEXT_PRIMARY }),
+                )
                 .show_ui(ui, |ui| {
                     if outputs.is_empty() {
                         ui.label(RichText::new("No output devices").weak());
@@ -261,8 +414,33 @@ fn render_device_selectors(ui: &mut egui::Ui, controller: &mut AppController, st
                         }
                     }
                 });
-            ui.end_row();
         });
+
+        ui.horizontal(|ui| {
+            ui.add_space(36.0);
+            widgets::draw_studio_meter(
+                ui,
+                ui_state.out_meter.rms_db,
+                ui_state.out_meter.peak_hold_db,
+                out_accent,
+                meter_db_to_bar_fraction,
+            );
+        });
+
+        if driver_missing {
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new("Run ./driver-macos/install.sh to install virtual mic")
+                        .size(10.5)
+                        .color(AMBER),
+                );
+                if widgets::soft_button(ui, "Refresh", AMBER).clicked() {
+                    refresh_clicked = true;
+                }
+            });
+        }
+    });
 
     if let Some(choice) = next_input {
         match choice {
@@ -273,90 +451,13 @@ fn render_device_selectors(ui: &mut egui::Ui, controller: &mut AppController, st
     if let Some(id) = next_output {
         controller.select_output(id);
     }
-
-    if matches!(status, AppStatus::DriverMissing) {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new("Virtual mic driver not found. Run ./driver-macos/install.sh")
-                    .small()
-                    .color(COLOR_AMBER),
-            );
-            if ui.small_button("Refresh").clicked() {
-                controller.refresh_devices();
-            }
-        });
+    if refresh_clicked {
+        controller.refresh_devices();
     }
 }
 
-fn render_meters(ui: &mut egui::Ui, meters: MeterSnapshot) {
-    let in_rms_db = SharedMeters::linear_to_db(meters.input_rms);
-    let in_peak_db = SharedMeters::linear_to_db(meters.input_peak);
-    let out_rms_db = SharedMeters::linear_to_db(meters.output_rms);
-    let out_peak_db = SharedMeters::linear_to_db(meters.output_peak);
-
-    egui::Grid::new("level_meters_grid")
-        .num_columns(2)
-        .spacing([8.0, 4.0])
-        .show(ui, |ui| {
-            ui.label("Input level:");
-            draw_level_bar(ui, in_rms_db, in_peak_db);
-            ui.end_row();
-
-            ui.label("Output level:");
-            draw_level_bar(ui, out_rms_db, out_peak_db);
-            ui.end_row();
-        });
-}
-
-fn draw_level_bar(ui: &mut egui::Ui, rms_db: f32, peak_db: f32) {
-    let bar_size = Vec2::new(210.0, 11.0);
-    let (rect, _resp) = ui.allocate_exact_size(bar_size, Sense::hover());
-    let painter = ui.painter_at(rect);
-
-    let radius = CornerRadius::same(3);
-    painter.rect_filled(rect, radius, ui.visuals().extreme_bg_color);
-
-    let rms_frac = meter_db_to_bar_fraction(rms_db);
-    if rms_frac > 0.0 {
-        let fill_color = if rms_db >= -3.0 {
-            COLOR_RED
-        } else if rms_db >= -12.0 {
-            COLOR_AMBER
-        } else {
-            COLOR_GREEN
-        };
-        let fill_rect =
-            Rect::from_min_size(rect.min, Vec2::new(rect.width() * rms_frac, rect.height()));
-        painter.rect_filled(fill_rect, radius, fill_color);
-    }
-
-    let peak_frac = meter_db_to_bar_fraction(peak_db);
-    if peak_frac > 0.0 {
-        let peak_x = rect.left() + rect.width() * peak_frac;
-        let peak_color = if peak_db >= -1.0 {
-            COLOR_RED
-        } else {
-            Color32::from_white_alpha(200)
-        };
-        painter.line_segment(
-            [
-                egui::pos2(peak_x, rect.top() + 1.0),
-                egui::pos2(peak_x, rect.bottom() - 1.0),
-            ],
-            Stroke::new(1.5, peak_color),
-        );
-    }
-
-    painter.rect_stroke(
-        rect,
-        radius,
-        ui.visuals().widgets.noninteractive.bg_stroke,
-        egui::StrokeKind::Inside,
-    );
-}
-
-fn render_dsp_controls(
-    ui: &mut egui::Ui,
+fn render_processing_card(
+    ui: &mut Ui,
     controller: &mut AppController,
     params: &audio_engine::params::DspParams,
 ) {
@@ -367,82 +468,137 @@ fn render_dsp_controls(
     let mut mode = params.mode;
     let mut changed = false;
 
-    ui.horizontal(|ui| {
-        ui.label("Noise Cleanup");
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new(format!("{cleanup_pct:.0}%")).monospace());
-        });
-    });
-    if ui
-        .add(
-            egui::Slider::new(&mut cleanup_pct, 0.0..=100.0)
-                .show_value(false)
-                .step_by(1.0),
-        )
-        .changed()
-    {
-        changed = true;
-    }
+    let accent = if params.bypass { SLATE_INPUT } else { EMERALD };
 
-    ui.horizontal(|ui| {
-        let hum_label = match hum_freq {
-            HumFrequency::Hz60 => "Hum Cut (60Hz)",
-            HumFrequency::Hz50 => "Hum Cut (50Hz)",
-        };
-        if ui.checkbox(&mut hum_cut, hum_label).changed() {
-            changed = true;
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .selectable_label(hum_freq == HumFrequency::Hz50, "50 Hz")
-                .clicked()
-                && hum_freq != HumFrequency::Hz50
-            {
-                hum_freq = HumFrequency::Hz50;
-                changed = true;
-            }
-            if ui
-                .selectable_label(hum_freq == HumFrequency::Hz60, "60 Hz")
-                .clicked()
-                && hum_freq != HumFrequency::Hz60
-            {
-                hum_freq = HumFrequency::Hz60;
-                changed = true;
-            }
-        });
-    });
+    card(ui, CARD_BORDER, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
 
-    ui.horizontal(|ui| {
-        ui.label("Voice Boost");
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new(format!("{voice_boost_pct:.0}%")).monospace());
+        // Noise Cleanup slider
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Noise Cleanup")
+                    .size(12.5)
+                    .color(TEXT_PRIMARY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!("{cleanup_pct:.0}%"))
+                        .monospace()
+                        .size(11.5)
+                        .color(TEXT_SECONDARY),
+                );
+            });
         });
-    });
-    if ui
-        .add(
-            egui::Slider::new(&mut voice_boost_pct, 0.0..=100.0)
-                .show_value(false)
-                .step_by(1.0),
-        )
-        .changed()
-    {
-        changed = true;
-    }
-
-    ui.horizontal(|ui| {
-        ui.label("Mode:");
-        if ui
-            .radio_value(&mut mode, DenoiseMode::Quality, "Quality")
+        if widgets::capsule_slider(ui, "cleanup_slider", &mut cleanup_pct, 0.0, 100.0, accent)
             .changed()
         {
             changed = true;
         }
-        if ui
-            .radio_value(&mut mode, DenoiseMode::LowLatency, "Low-Latency")
-            .changed()
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Subtle").size(10.0).color(TEXT_MUTED));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new("Strong").size(10.0).color(TEXT_MUTED));
+            });
+        });
+
+        ui.add_space(4.0);
+
+        // Voice Boost slider
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Voice Boost").size(12.5).color(TEXT_PRIMARY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!("{voice_boost_pct:.0}%"))
+                        .monospace()
+                        .size(11.5)
+                        .color(TEXT_SECONDARY),
+                );
+            });
+        });
+        if widgets::capsule_slider(
+            ui,
+            "voice_boost_slider",
+            &mut voice_boost_pct,
+            0.0,
+            100.0,
+            accent,
+        )
+        .changed()
         {
             changed = true;
         }
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Natural").size(10.0).color(TEXT_MUTED));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new("Closer").size(10.0).color(TEXT_MUTED));
+            });
+        });
+
+        ui.add_space(3.0);
+        card_divider(ui);
+        ui.add_space(3.0);
+
+        // Hum Cut row (segmented 60/50 Hz + pill toggle)
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Hum Cut").size(12.5).color(TEXT_PRIMARY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
+                if widgets::pill_toggle(
+                    ui,
+                    &mut hum_cut,
+                    accent,
+                    Color32::from_rgb(0x28, 0x33, 0x45),
+                    Vec2::new(36.0, 20.0),
+                )
+                .changed()
+                {
+                    changed = true;
+                }
+                if widgets::segmented_control(
+                    ui,
+                    "hum_freq_seg",
+                    &mut hum_freq,
+                    &[
+                        (HumFrequency::Hz60, "60 Hz", "North America mains hum notch"),
+                        (HumFrequency::Hz50, "50 Hz", "Europe/Asia mains hum notch"),
+                    ],
+                    24.0,
+                    114.0,
+                ) {
+                    changed = true;
+                }
+            });
+        });
+
+        ui.add_space(3.0);
+
+        // Mode row (macOS segmented control with real benchmark tooltips)
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Mode").size(12.5).color(TEXT_PRIMARY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::segmented_control(
+                    ui,
+                    "denoise_mode_seg",
+                    &mut mode,
+                    &[
+                        (
+                            DenoiseMode::Quality,
+                            "Quality",
+                            "~30 ms · ~58 MB RAM · Higher cleanup quality (recommended)",
+                        ),
+                        (
+                            DenoiseMode::LowLatency,
+                            "Low-Lat",
+                            "~10 ms · ~206 MB RAM · Lowest possible latency",
+                        ),
+                    ],
+                    24.0,
+                    158.0,
+                ) {
+                    changed = true;
+                }
+            });
+        });
     });
 
     if changed {
@@ -466,7 +622,7 @@ fn pick_default_monitor_id(
         })
 }
 
-fn render_monitor_controls(ui: &mut egui::Ui, controller: &mut AppController) {
+fn render_monitor_card(ui: &mut Ui, controller: &mut AppController) {
     let selected_output_id = controller.selected_output_id().map(str::to_owned);
     let monitor_candidates: Vec<(String, String, bool)> = controller
         .outputs()
@@ -477,67 +633,147 @@ fn render_monitor_controls(ui: &mut egui::Ui, controller: &mut AppController) {
 
     let mut monitor_on = controller.monitor_enabled();
     let current_mon_id = controller.monitor_device_id().map(str::to_owned);
+    let has_warning = controller.monitor_warning().is_some();
 
-    if ui
-        .checkbox(&mut monitor_on, "Monitor (headphones only)")
-        .changed()
-    {
-        if monitor_on {
-            // Reuse prior selection if still valid, otherwise prefer OS default output.
-            let target = pick_default_monitor_id(current_mon_id.as_deref(), &monitor_candidates);
-            let _ = controller.set_monitor(true, target);
-        } else {
-            // Preserve the user's playback dropdown selection when toggling OFF.
-            let _ = controller.set_monitor(false, current_mon_id.clone());
-        }
-    }
+    let border = if monitor_on || has_warning {
+        AMBER_BORDER
+    } else {
+        CARD_BORDER
+    };
 
-    if controller.monitor_enabled() {
-        ui.label(
-            RichText::new("Use headphones to prevent speaker feedback loops.")
-                .small()
-                .color(COLOR_AMBER),
-        );
+    card(ui, border, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
 
-        let selected_mon_id = controller.monitor_device_id().map(str::to_owned);
-        let selected_mon_name = selected_mon_id
-            .as_deref()
-            .and_then(|id| {
-                monitor_candidates
-                    .iter()
-                    .find(|(cand_id, _, _)| cand_id == id)
-            })
-            .map(|(_, name, _)| name.as_str())
-            .unwrap_or("Select playback device");
-
-        let mut next_mon: Option<String> = None;
         ui.horizontal(|ui| {
-            ui.label("Playback:");
-            egui::ComboBox::from_id_salt("monitor_device_combo")
-                .width(214.0)
-                .selected_text(selected_mon_name)
-                .show_ui(ui, |ui| {
-                    if monitor_candidates.is_empty() {
-                        ui.label(RichText::new("No other output devices").weak());
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
+                ui.label(RichText::new("Monitor").size(12.5).color(TEXT_PRIMARY));
+                ui.label(
+                    RichText::new("Headphones only · live A/B")
+                        .size(10.0)
+                        .color(TEXT_MUTED),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::pill_toggle(
+                    ui,
+                    &mut monitor_on,
+                    AMBER,
+                    Color32::from_rgb(0x28, 0x33, 0x45),
+                    Vec2::new(36.0, 20.0),
+                )
+                .changed()
+                {
+                    if monitor_on {
+                        // Reuse prior selection if still valid, otherwise prefer OS default output.
+                        let target =
+                            pick_default_monitor_id(current_mon_id.as_deref(), &monitor_candidates);
+                        let _ = controller.set_monitor(true, target);
                     } else {
-                        for (id, name, _) in &monitor_candidates {
-                            let is_selected = selected_mon_id.as_deref() == Some(id.as_str());
-                            if ui.selectable_label(is_selected, name).clicked() && !is_selected {
-                                next_mon = Some(id.clone());
-                            }
-                        }
+                        // Preserve the user's playback dropdown selection when toggling OFF.
+                        let _ = controller.set_monitor(false, current_mon_id.clone());
                     }
-                });
+                }
+            });
         });
 
-        if let Some(id) = next_mon {
-            let _ = controller.set_monitor(true, Some(id));
-        }
-    }
+        if controller.monitor_enabled() {
+            ui.label(
+                RichText::new("Use headphones to prevent speaker feedback loops.")
+                    .size(10.5)
+                    .color(COLOR_AMBER),
+            );
 
-    if let Some(warning) = controller.monitor_warning() {
-        ui.label(RichText::new(warning).small().color(COLOR_AMBER));
-    }
+            let selected_mon_id = controller.monitor_device_id().map(str::to_owned);
+            let selected_mon_name = selected_mon_id
+                .as_deref()
+                .and_then(|id| {
+                    monitor_candidates
+                        .iter()
+                        .find(|(cand_id, _, _)| cand_id == id)
+                })
+                .map(|(_, name, _)| name.as_str())
+                .unwrap_or("Select playback device");
+
+            let mut next_mon: Option<String> = None;
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Playback").size(11.5).color(TEXT_SECONDARY));
+                let combo_w = (ui.available_width()).max(120.0);
+                egui::ComboBox::from_id_salt("monitor_device_combo")
+                    .width(combo_w)
+                    .selected_text(RichText::new(selected_mon_name).size(11.5))
+                    .show_ui(ui, |ui| {
+                        if monitor_candidates.is_empty() {
+                            ui.label(RichText::new("No other output devices").weak());
+                        } else {
+                            for (id, name, _) in &monitor_candidates {
+                                let is_selected = selected_mon_id.as_deref() == Some(id.as_str());
+                                if ui.selectable_label(is_selected, name).clicked() && !is_selected
+                                {
+                                    next_mon = Some(id.clone());
+                                }
+                            }
+                        }
+                    });
+            });
+
+            if let Some(id) = next_mon {
+                let _ = controller.set_monitor(true, Some(id));
+            }
+        }
+
+        if let Some(warning) = controller.monitor_warning() {
+            ui.label(RichText::new(warning).size(10.5).color(COLOR_AMBER));
+        }
+    });
+}
+
+fn active_profile_footer_label(controller: &AppController) -> String {
+    let profile_name = controller
+        .selected_input_id()
+        .and_then(|id| controller.inputs().iter().find(|d| d.id == id))
+        .map(|d| d.name.as_str())
+        .unwrap_or("None");
+    let prefix = if controller.follow_default_input() {
+        "Auto"
+    } else {
+        "Pinned"
+    };
+    format!("{prefix} · {profile_name}")
+}
+
+fn render_footer(ui: &mut Ui, controller: &AppController) -> bool {
+    let mut quit_clicked = false;
+    ui.add_space(1.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(active_profile_footer_label(controller))
+                .size(10.0)
+                .color(TEXT_MUTED),
+        );
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+            ui.label(
+                RichText::new(build_version_label())
+                    .size(10.0)
+                    .color(TEXT_MUTED),
+            )
+            .on_hover_text(build_version_tooltip());
+            ui.label(RichText::new("·").size(10.0).color(TEXT_MUTED));
+            let quit = ui.add(
+                egui::Label::new(RichText::new("Quit").size(10.0).color(TEXT_SECONDARY))
+                    .sense(egui::Sense::click()),
+            );
+            if quit.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if quit.clicked() {
+                quit_clicked = true;
+            }
+        });
+    });
+    quit_clicked
 }
 
 #[cfg(test)]

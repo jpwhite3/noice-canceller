@@ -7,8 +7,8 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 use crate::controller::AppStatus;
 use crate::hotkey::BYPASS_SHORTCUT_LABEL;
 
-/// Width and height of the procedurally generated menu-bar status icon (px).
-pub const ICON_SIZE: u32 = 22;
+/// Width and height of the procedurally generated Retina menu-bar status icon (px @2x).
+pub const ICON_SIZE: u32 = 44;
 
 /// High-level events emitted by the menu-bar icon and its context menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,10 +218,15 @@ pub(crate) fn generate_icon_rgba(tint: [u8; 3], size: u32) -> Vec<u8> {
     let mut pixels = vec![0_u8; (size * size * 4) as usize];
     let center = (size as f32 - 1.0) * 0.5;
     let outer_radius = size as f32 * 0.44;
-    let ring_thickness = 1.2_f32;
+    let ring_thickness = size as f32 * 0.055;
 
-    // Three vertical waveform bars centered in the badge (x offset, half-height, half-width).
-    let bars: [(f32, f32, f32); 3] = [(-4.0, 2.8, 1.05), (0.0, 5.2, 1.05), (4.0, 3.4, 1.05)];
+    // Three vertical rounded waveform bars scaled proportionally to `size`.
+    let scale = size as f32 / 22.0;
+    let bars: [(f32, f32, f32); 3] = [
+        (-4.0 * scale, 2.8 * scale, 1.05 * scale),
+        (0.0, 5.2 * scale, 1.05 * scale),
+        (4.0 * scale, 3.4 * scale, 1.05 * scale),
+    ];
 
     for y in 0..size {
         for x in 0..size {

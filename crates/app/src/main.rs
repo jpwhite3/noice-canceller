@@ -5,6 +5,7 @@ pub mod hotkey;
 pub mod profiles;
 pub mod tray;
 pub mod ui;
+pub mod widgets;
 
 use std::time::Duration;
 
@@ -16,11 +17,12 @@ use crate::hotkey::BypassHotkey;
 use crate::profiles::ProfileStore;
 use crate::tray::{TrayEvent, TrayHandle};
 
-const VISIBLE_POLL_INTERVAL: Duration = Duration::from_millis(33);
+const VISIBLE_POLL_INTERVAL: Duration = Duration::from_millis(16);
 const HIDDEN_POLL_INTERVAL: Duration = Duration::from_millis(120);
 
 struct NoiceCancellerApp {
     controller: AppController,
+    ui_state: ui::StudioUiState,
     tray: Option<TrayHandle>,
     tray_init_attempted: bool,
     tray_error: Option<String>,
@@ -32,10 +34,12 @@ struct NoiceCancellerApp {
 }
 
 impl NoiceCancellerApp {
-    fn new() -> Self {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        widgets::apply_studio_theme(&cc.egui_ctx);
         let controller = AppController::new(ProfileStore::default_path());
         Self {
             controller,
+            ui_state: ui::StudioUiState::default(),
             tray: None,
             tray_init_attempted: false,
             tray_error: None,
@@ -116,6 +120,7 @@ impl eframe::App for NoiceCancellerApp {
         {
             let next_bypass = !self.controller.current_params().bypass;
             self.controller.set_bypass(next_bypass);
+            self.ui_state.trigger_hotkey_pulse();
         }
 
         if let Some(tray) = self.tray.as_mut() {
@@ -142,7 +147,8 @@ impl eframe::App for NoiceCancellerApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let panel_frame = egui::Frame::central_panel(&ui.ctx().global_style())
-            .inner_margin(egui::Margin::same(12));
+            .fill(widgets::CANVAS)
+            .inner_margin(egui::Margin::symmetric(14, 12));
 
         egui::CentralPanel::default()
             .frame(panel_frame)
@@ -151,19 +157,19 @@ impl eframe::App for NoiceCancellerApp {
                     ui.label(
                         egui::RichText::new(format!("Tray unavailable: {err}"))
                             .small()
-                            .color(egui::Color32::from_rgb(0xEF, 0x44, 0x44)),
+                            .color(widgets::RED),
                     );
-                    ui.separator();
+                    ui.add_space(4.0);
                 }
                 if let Some(err) = &self.hotkey_error {
                     ui.label(
                         egui::RichText::new(format!("Shortcut unavailable: {err}"))
                             .small()
-                            .color(egui::Color32::from_rgb(0xF5, 0x9E, 0x0B)),
+                            .color(widgets::AMBER),
                     );
-                    ui.separator();
+                    ui.add_space(4.0);
                 }
-                if ui::render_popover(ui, &mut self.controller) {
+                if ui::render_popover_with_state(ui, &mut self.controller, &mut self.ui_state) {
                     self.quitting = true;
                     self.controller.flush_save();
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -196,6 +202,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         branding::APP_NAME,
         options,
-        Box::new(|_cc| Ok(Box::new(NoiceCancellerApp::new()))),
+        Box::new(|cc| Ok(Box::new(NoiceCancellerApp::new(cc)))),
     )
 }
