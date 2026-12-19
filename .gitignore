@@ -4,3 +4,4 @@ driver-macos/build/
 *.wav
 .DS_Store
 models/*.tar.gz
+macos/.build/
