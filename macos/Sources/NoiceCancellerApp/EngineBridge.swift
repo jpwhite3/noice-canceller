@@ -3,7 +3,47 @@ import Observation
 import NoiceEngine
 import WidgetKit
 
+/// Thread-safe holder around the opaque `NcEngine*` handle (`NcEngine` is internally `Mutex`-synchronized).
+private final class EngineHandleBox: @unchecked Sendable {
+    let pointer: OpaquePointer
+
+    init(_ pointer: OpaquePointer) {
+        self.pointer = pointer
+    }
+
+    func meters() -> LiveMeters {
+        let m = nc_engine_meters(pointer)
+        return LiveMeters(
+            inputRMS: m.input_rms,
+            inputPeak: m.input_peak,
+            outputRMS: m.output_rms,
+            outputPeak: m.output_peak,
+            inputRMSDB: m.input_rms_db,
+            outputRMSDB: m.output_rms_db,
+            outputPeakDB: m.output_peak_db,
+            suppressionDB: m.suppression_db,
+            sampleRateHz: m.sample_rate_hz
+        )
+    }
+
+    func snapshotJSON() -> EngineSnapshot? {
+        guard let cStr = nc_engine_snapshot_json(pointer) else { return nil }
+        let json = String(cString: cStr)
+        nc_string_free(cStr)
+        guard let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(EngineSnapshot.self, from: data)
+    }
+
+    func destroy() {
+        nc_engine_destroy(pointer)
+    }
+}
+
 /// Safe `@MainActor` Observable wrapper around the Rust `libnoice_engine` C ABI.
+///
+/// All potentially blocking engine lifecycle operations (model loading, `cpal` stream restart,
+/// `AudioSession::stop()` joins) run on a dedicated serial background queue so `@MainActor`
+/// never stalls or triggers priority-inversion hang warnings.
 @MainActor
 @Observable
 final class EngineBridge {
@@ -18,7 +58,8 @@ final class EngineBridge {
     var activeView: PopoverViewMode = .main
     var showRoutingTip: Bool = true
 
-    @ObservationIgnored private var handle: OpaquePointer?
+    @ObservationIgnored private var handleBox: EngineHandleBox?
+    @ObservationIgnored private let engineQueue = DispatchQueue(label: "com.noicecanceller.engine", qos: .userInitiated)
     @ObservationIgnored private var observers: SystemObservers?
     @ObservationIgnored private var healthTimer: Timer?
     @ObservationIgnored private var meterTimer: Timer?
@@ -35,13 +76,23 @@ final class EngineBridge {
     init() {
         onBattery = SystemObservers.currentOnBattery()
         systemLowPower = SystemObservers.currentSystemLowPower()
-        handle = nc_engine_create(nil)
+        let initialLP = onBattery || systemLowPower
 
-        if let h = handle {
-            nc_engine_set_low_power(h, effectiveLowPower)
-            nc_engine_refresh_devices(h)
+        if let raw = nc_engine_create(nil) {
+            let box = EngineHandleBox(raw)
+            handleBox = box
+            // Start device enumeration & model loading off `@MainActor` to eliminate launch hangs.
+            engineQueue.async { [weak self] in
+                nc_engine_set_low_power(box.pointer, initialLP)
+                nc_engine_refresh_devices(box.pointer)
+                let snap = box.snapshotJSON()
+                Task { @MainActor [weak self] in
+                    if let snap {
+                        self?.applySnapshot(snap)
+                    }
+                }
+            }
         }
-        reloadSnapshot()
 
         let obs = SystemObservers(
             onDevicesChanged: { [weak self] in self?.refreshDevices() },
@@ -71,9 +122,11 @@ final class EngineBridge {
         meterTimer = nil
         observers?.stop()
         observers = nil
-        if let h = handle {
-            nc_engine_destroy(h)
-            handle = nil
+        if let box = handleBox {
+            handleBox = nil
+            engineQueue.async {
+                box.destroy()
+            }
         }
     }
 
@@ -122,7 +175,7 @@ final class EngineBridge {
                 return isVirtualMicInUse ? "Low Power · On Call" : "Low Power · Ready"
             }
             return isVirtualMicInUse ? "Active · On Call" : "Ready · Idle"
-        default: return "Ready"
+        default: return "Starting…"
         }
     }
 
@@ -151,19 +204,10 @@ final class EngineBridge {
     }
 
     private func sampleMeters() {
-        guard let h = handle else { return }
-        let m = nc_engine_meters(h)
-        meters = LiveMeters(
-            inputRMS: m.input_rms,
-            inputPeak: m.input_peak,
-            outputRMS: m.output_rms,
-            outputPeak: m.output_peak,
-            inputRMSDB: m.input_rms_db,
-            outputRMSDB: m.output_rms_db,
-            outputPeakDB: m.output_peak_db,
-            suppressionDB: m.suppression_db,
-            sampleRateHz: m.sample_rate_hz
-        )
+        if let box = handleBox {
+            // Pure lock-free atomic reads — zero blocking or allocations.
+            meters = box.meters()
+        }
         if let deadline = micTestDeadline {
             let rem = deadline.timeIntervalSinceNow
             if rem <= 0 {
@@ -174,21 +218,34 @@ final class EngineBridge {
         }
     }
 
-    // MARK: - Engine Commands
+    // MARK: - Async Engine Commands
+
+    private func runEngineWork(_ work: @escaping @Sendable (EngineHandleBox) -> Void) {
+        guard let box = handleBox else { return }
+        engineQueue.async { [weak self] in
+            work(box)
+            let snap = box.snapshotJSON()
+            Task { @MainActor [weak self] in
+                if let snap {
+                    self?.applySnapshot(snap)
+                }
+            }
+        }
+    }
 
     private func tickHealth() {
-        guard let h = handle else { return }
-        nc_engine_tick(h)
         if let deadline = micTestDeadline, Date() >= deadline {
             stopMicTest()
         }
-        reloadSnapshot()
+        runEngineWork { box in
+            nc_engine_tick(box.pointer)
+        }
     }
 
     func refreshDevices() {
-        guard let h = handle else { return }
-        nc_engine_refresh_devices(h)
-        reloadSnapshot()
+        runEngineWork { box in
+            nc_engine_refresh_devices(box.pointer)
+        }
     }
 
     func toggleBypass() {
@@ -197,9 +254,12 @@ final class EngineBridge {
     }
 
     func setBypass(_ bypass: Bool, showHUD: Bool = false) {
-        guard let h = handle, canToggleBypass else { return }
-        nc_engine_set_bypass(h, bypass)
-        reloadSnapshot()
+        guard let box = handleBox, canToggleBypass else { return }
+        // Optimistic immediate UI update; atomic flag flips synchronously with zero blocking.
+        nc_engine_set_bypass(box.pointer, bypass)
+        snapshot.bypass = bypass
+        snapshot.status = bypass ? "bypassed" : "active"
+        publishSharedStateIfChanged()
         if showHUD {
             hud.show(bypass ? .bypassed : (snapshot.lowPower ? .lowPowerOn : .noiseCleanupOn))
         }
@@ -235,14 +295,24 @@ final class EngineBridge {
         voiceBoostPct: Float? = nil,
         mode: String? = nil
     ) {
-        guard let h = handle else { return }
         let c = cleanupPct ?? snapshot.cleanupPct
         let hc = humCut ?? snapshot.humCut
-        let hf: UInt8 = (humFreqHz ?? snapshot.humFreqHz) == 50 ? 1 : 0
+        let freqVal = humFreqHz ?? snapshot.humFreqHz
+        let hf: UInt8 = freqVal == 50 ? 1 : 0
         let vb = voiceBoostPct ?? snapshot.voiceBoostPct
-        let m: UInt8 = (mode ?? snapshot.mode) == "quality" ? 1 : 0
-        nc_engine_set_params(h, c, hc, hf, vb, m)
-        reloadSnapshot()
+        let modeStr = mode ?? snapshot.mode
+        let m: UInt8 = modeStr == "quality" ? 1 : 0
+
+        snapshot.cleanupPct = c
+        snapshot.humCut = hc
+        snapshot.humFreqHz = freqVal
+        snapshot.voiceBoostPct = vb
+        snapshot.mode = modeStr
+        publishSharedStateIfChanged()
+
+        runEngineWork { box in
+            nc_engine_set_params(box.pointer, c, hc, hf, vb, m)
+        }
     }
 
     func setLowPowerSetting(_ setting: LowPowerSetting) {
@@ -266,10 +336,12 @@ final class EngineBridge {
     }
 
     private func applyEffectiveLowPower(wasActive: Bool, fromBatteryEvent: Bool) {
-        guard let h = handle else { return }
         let next = effectiveLowPower
-        nc_engine_set_low_power(h, next)
-        reloadSnapshot()
+        snapshot.lowPower = next
+        publishSharedStateIfChanged()
+        runEngineWork { box in
+            nc_engine_set_low_power(box.pointer, next)
+        }
         if wasActive != next && isActive {
             if fromBatteryEvent {
                 hud.show(next ? .lowPowerAutoBattery : .fullQualityAutoAC)
@@ -277,7 +349,6 @@ final class EngineBridge {
                 hud.show(next ? .lowPowerOn : .fullQualityOn)
             }
         }
-        // Restart meter timer at relaxed cadence when visible.
         if meterTimer != nil {
             stopMeterSampling()
             startMeterSampling()
@@ -290,41 +361,38 @@ final class EngineBridge {
     }
 
     func selectDefaultInput() {
-        guard let h = handle else { return }
-        nc_engine_select_default_input(h)
-        reloadSnapshot()
+        runEngineWork { box in
+            nc_engine_select_default_input(box.pointer)
+        }
     }
 
     func selectInput(id: String) {
-        guard let h = handle else { return }
-        id.withCString { ptr in _ = nc_engine_select_input(h, ptr) }
-        reloadSnapshot()
+        runEngineWork { box in
+            id.withCString { ptr in _ = nc_engine_select_input(box.pointer, ptr) }
+        }
     }
 
     func selectOutput(id: String) {
-        guard let h = handle else { return }
-        id.withCString { ptr in _ = nc_engine_select_output(h, ptr) }
-        reloadSnapshot()
+        runEngineWork { box in
+            id.withCString { ptr in _ = nc_engine_select_output(box.pointer, ptr) }
+        }
     }
 
     @discardableResult
     func setMonitor(enabled: Bool, deviceID: String?) -> String? {
-        guard let h = handle else { return "Engine unavailable" }
         if !enabled {
             micTestDeadline = nil
             micTestRemaining = nil
         }
-        let errPtr: UnsafeMutablePointer<CChar>? = deviceID.flatMap { id in
-            id.withCString { ptr in nc_engine_set_monitor(h, enabled, ptr) }
-        } ?? nc_engine_set_monitor(h, enabled, nil)
-
-        var message: String? = nil
-        if let errPtr {
-            message = String(cString: errPtr)
-            nc_string_free(errPtr)
+        runEngineWork { box in
+            let errPtr: UnsafeMutablePointer<CChar>? = deviceID.flatMap { id in
+                id.withCString { ptr in nc_engine_set_monitor(box.pointer, enabled, ptr) }
+            } ?? nc_engine_set_monitor(box.pointer, enabled, nil)
+            if let errPtr {
+                nc_string_free(errPtr)
+            }
         }
-        reloadSnapshot()
-        return message
+        return nil
     }
 
     func startMicTest() {
@@ -335,9 +403,7 @@ final class EngineBridge {
 
         micTestPrevMonitor = snapshot.monitorEnabled
         if !snapshot.monitorEnabled {
-            if setMonitor(enabled: true, deviceID: targetID) != nil {
-                return
-            }
+            setMonitor(enabled: true, deviceID: targetID)
         }
         micTestDeadline = Date().addingTimeInterval(3.0)
         micTestRemaining = 3.0
@@ -378,13 +444,7 @@ final class EngineBridge {
 
     // MARK: - Snapshot Sync
 
-    func reloadSnapshot() {
-        guard let h = handle, let cStr = nc_engine_snapshot_json(h) else { return }
-        let json = String(cString: cStr)
-        nc_string_free(cStr)
-        guard let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode(EngineSnapshot.self, from: data)
-        else { return }
+    private func applySnapshot(_ decoded: EngineSnapshot) {
         snapshot = decoded
         publishSharedStateIfChanged()
     }

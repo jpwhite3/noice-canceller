@@ -15,8 +15,8 @@ STATICLIB="${REPO_ROOT}/target/release/libnoice_engine.a"
 ICON_SRC="${REPO_ROOT}/assets/AppIcon.icns"
 
 if [[ ! -f "${STATICLIB}" ]]; then
-    echo "==> Building libnoice_engine.a (release)..."
-    cargo build --manifest-path "${REPO_ROOT}/Cargo.toml" -p engine-ffi --release
+    echo "==> Building libnoice_engine.a (release, macOS 15.0+)..."
+    MACOSX_DEPLOYMENT_TARGET=15.0 cargo build --manifest-path "${REPO_ROOT}/Cargo.toml" -p engine-ffi --release
 fi
 
 echo "==> Building native SwiftUI host app (release)..."
