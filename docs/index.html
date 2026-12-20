@@ -3,503 +3,592 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>NoiceCanceller — Open-Source Local AI Noise Cancellation for macOS</title>
-  <meta name="description" content="Low-latency, 100% local AI noise cancellation for macOS. Native SwiftUI Liquid Glass menu-bar app powered by a lock-free Rust DSP engine." />
-  <meta property="og:title" content="NoiceCanceller for macOS" />
-  <meta property="og:description" content="Clean studio mic hum and room noise locally with zero cloud, zero subscription, GPLv3 open source." />
-  <meta property="og:image" content="assets/social-preview.png" />
+  <title>NoiceCanceller — Studio-Clean Mic Audio on Mac, 100% Local</title>
+  <meta name="description" content="Open-source, low-latency AI noise cancellation for macOS. Native SwiftUI Liquid Glass menu-bar app powered by DeepFilterNet3, RNNoise Low Power Mode, and a lock-free Rust DSP engine." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://jpwhite3.github.io/noice-canceller/" />
+  <meta property="og:title" content="NoiceCanceller — Studio-Clean Mic Audio on Mac" />
+  <meta property="og:description" content="Erase hum, fans, and room noise locally with zero cloud and zero subscription. Native macOS Liquid Glass app, GPLv3 open source." />
+  <meta property="og:image" content="https://jpwhite3.github.io/noice-canceller/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="NoiceCanceller for macOS" />
+  <meta name="twitter:description" content="Open-source, ~10 ms local AI noise cancellation for Zoom, Meet, Discord, Slack, FaceTime, and OBS." />
+  <meta name="twitter:image" content="https://jpwhite3.github.io/noice-canceller/assets/social-preview.png" />
+  <meta name="theme-color" content="#050810" />
   <link rel="icon" type="image/png" href="assets/app-icon-512.png" />
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #080c14;
-      --bg-glow-a: rgba(16, 185, 129, 0.22);
-      --bg-glow-b: rgba(59, 130, 246, 0.20);
-      --card: rgba(20, 28, 43, 0.68);
-      --card-border: rgba(255, 255, 255, 0.12);
-      --specular: rgba(255, 255, 255, 0.22);
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --emerald: #10b981;
-      --blue: #3b82f6;
-      --amber: #f59e0b;
-      --radius: 18px;
-    }
-
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
-      background:
-        radial-gradient(900px 520px at 15% -10%, var(--bg-glow-a), transparent 65%),
-        radial-gradient(850px 520px at 85% 5%, var(--bg-glow-b), transparent 65%),
-        var(--bg);
-      color: var(--text);
-      line-height: 1.55;
-      min-height: 100vh;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    .container {
-      max-width: 980px;
-      margin: 0 auto;
-      padding: 28px 20px 64px;
-    }
-
-    header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding-bottom: 42px;
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      text-decoration: none;
-      color: var(--text);
-      font-weight: 600;
-      font-size: 16px;
-      letter-spacing: -0.01em;
-    }
-
-    .brand img {
-      width: 34px;
-      height: 34px;
-      border-radius: 9px;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-    }
-
-    nav {
-      display: flex;
-      gap: 20px;
-      font-size: 14px;
-    }
-
-    nav a {
-      color: var(--muted);
-      text-decoration: none;
-      transition: color 0.15s ease;
-    }
-
-    nav a:hover { color: var(--text); }
-
-    .hero {
-      text-align: center;
-      padding: 20px 0 40px;
-    }
-
-    .hero-icon {
-      width: 96px;
-      height: 96px;
-      border-radius: 24px;
-      margin-bottom: 22px;
-      box-shadow:
-        0 20px 45px rgba(0, 0, 0, 0.55),
-        0 0 0 1px rgba(255, 255, 255, 0.14);
-    }
-
-    .pill-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 12px;
-      font-weight: 600;
-      color: #a7f3d0;
-      background: rgba(16, 185, 129, 0.14);
-      border: 1px solid rgba(16, 185, 129, 0.32);
-      padding: 5px 12px;
-      border-radius: 999px;
-      margin-bottom: 18px;
-    }
-
-    .pill-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--emerald);
-      box-shadow: 0 0 10px var(--emerald);
-    }
-
-    h1 {
-      font-size: clamp(34px, 6vw, 54px);
-      line-height: 1.06;
-      letter-spacing: -0.03em;
-      font-weight: 700;
-      margin-bottom: 16px;
-    }
-
-    .subtitle {
-      font-size: clamp(16px, 2.2vw, 19px);
-      color: var(--muted);
-      max-width: 650px;
-      margin: 0 auto 30px;
-    }
-
-    .cta-row {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 12px;
-      margin-bottom: 18px;
-    }
-
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 9px;
-      padding: 13px 22px;
-      border-radius: 12px;
-      font-size: 15px;
-      font-weight: 600;
-      text-decoration: none;
-      transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
-    }
-
-    .btn:hover { transform: translateY(-1px); }
-
-    .btn-primary {
-      background: linear-gradient(135deg, #10b981, #059669);
-      color: #ffffff;
-      box-shadow: 0 10px 28px rgba(16, 185, 129, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-    }
-
-    .btn-secondary {
-      background: var(--card);
-      color: var(--text);
-      border: 1px solid var(--card-border);
-      backdrop-filter: blur(18px);
-    }
-
-    .brew-box {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      padding: 9px 12px 9px 16px;
-      border-radius: 11px;
-      background: rgba(10, 15, 26, 0.85);
-      border: 1px solid var(--card-border);
-      font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
-      font-size: 13px;
-      color: #cbd5e1;
-      max-width: 100%;
-    }
-
-    .brew-box code {
-      overflow-x: auto;
-      white-space: nowrap;
-    }
-
-    .copy-btn {
-      border: 1px solid var(--card-border);
-      background: rgba(255, 255, 255, 0.08);
-      color: var(--text);
-      font-size: 12px;
-      font-weight: 600;
-      padding: 5px 10px;
-      border-radius: 7px;
-      cursor: pointer;
-    }
-
-    .copy-btn:hover { background: rgba(255, 255, 255, 0.16); }
-
-    .meta-note {
-      font-size: 12.5px;
-      color: var(--muted);
-      margin-top: 12px;
-    }
-
-    .banner-card {
-      margin: 26px 0 44px;
-      border-radius: var(--radius);
-      overflow: hidden;
-      border: 1px solid var(--card-border);
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
-    }
-
-    .banner-card img {
-      display: block;
-      width: 100%;
-      height: auto;
-    }
-
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 14px;
-      margin-bottom: 42px;
-    }
-
-    .card {
-      background: var(--card);
-      border: 1px solid var(--card-border);
-      border-top-color: var(--specular);
-      border-radius: var(--radius);
-      padding: 20px 22px;
-      backdrop-filter: blur(20px);
-    }
-
-    .card h3 {
-      font-size: 16px;
-      font-weight: 600;
-      margin-bottom: 6px;
-      letter-spacing: -0.01em;
-    }
-
-    .card p {
-      font-size: 14px;
-      color: var(--muted);
-    }
-
-    .tag {
-      display: inline-block;
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.03em;
-      text-transform: uppercase;
-      margin-bottom: 10px;
-      padding: 3px 8px;
-      border-radius: 6px;
-    }
-
-    .tag-green { color: #6ee7b7; background: rgba(16, 185, 129, 0.16); }
-    .tag-blue  { color: #93c5fd; background: rgba(59, 130, 246, 0.16); }
-    .tag-amber { color: #fcd34d; background: rgba(245, 158, 11, 0.16); }
-
-    section h2 {
-      font-size: 24px;
-      letter-spacing: -0.02em;
-      margin-bottom: 14px;
-    }
-
-    .install-steps {
-      list-style: none;
-      display: grid;
-      gap: 10px;
-      margin-top: 12px;
-    }
-
-    .install-steps li {
-      display: flex;
-      gap: 12px;
-      align-items: flex-start;
-      font-size: 14.5px;
-      color: #cbd5e1;
-    }
-
-    .step-num {
-      flex-shrink: 0;
-      width: 24px;
-      height: 24px;
-      border-radius: 50%;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 12px;
-      font-weight: 700;
-      background: rgba(16, 185, 129, 0.2);
-      color: #6ee7b7;
-      margin-top: 1px;
-    }
-
-    .inline-code {
-      font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
-      font-size: 12.5px;
-      background: rgba(255, 255, 255, 0.08);
-      padding: 2px 6px;
-      border-radius: 5px;
-      color: var(--text);
-    }
-
-    .demo-card {
-      margin-bottom: 42px;
-    }
-
-    .demo-note {
-      font-size: 13px;
-      color: var(--muted);
-      margin-top: 8px;
-    }
-
-    footer {
-      border-top: 1px solid var(--card-border);
-      padding-top: 24px;
-      margin-top: 40px;
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 12px;
-      font-size: 13px;
-      color: var(--muted);
-    }
-
-    footer a { color: #cbd5e1; text-decoration: none; }
-    footer a:hover { color: var(--text); }
-
-    @media (max-width: 640px) {
-      header { flex-direction: column; gap: 14px; }
-      nav { gap: 14px; }
-    }
-  </style>
+  <link rel="apple-touch-icon" href="assets/app-icon-512.png" />
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="container">
-    <header>
-      <a class="brand" href="#">
-        <img src="assets/app-icon-512.png" alt="NoiceCanceller icon" />
+  <div class="ambient-bg" aria-hidden="true"></div>
+
+  <!-- Sticky Frosted Navigation -->
+  <header class="site-nav">
+    <div class="container nav-inner">
+      <a class="brand" href="#top" aria-label="NoiceCanceller Home">
+        <img src="assets/app-icon-512.png" alt="NoiceCanceller app icon" width="28" height="28" />
         <span>NoiceCanceller</span>
       </a>
-      <nav>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#experience">Experience</a>
         <a href="#features">Features</a>
+        <a href="#shortcuts">Shortcuts</a>
         <a href="#install">Install</a>
-        <a href="https://github.com/jpwhite3/noice-canceller/releases">Releases</a>
-        <a href="https://github.com/jpwhite3/noice-canceller">GitHub</a>
+        <a href="#faq">FAQ</a>
+        <a class="nav-cta" href="https://github.com/jpwhite3/noice-canceller/releases/latest/download/NoiceCanceller-0.2.0-arm64.pkg" data-download-btn>Download</a>
       </nav>
-    </header>
+    </div>
+  </header>
 
-    <main>
-      <section class="hero">
-        <img class="hero-icon" src="assets/app-icon-512.png" alt="NoiceCanceller App Icon" />
-        <div>
-          <span class="pill-badge">
-            <span class="pill-dot"></span>
-            v0.2.0 · Native macOS SwiftUI · GPLv3 Open Source
-          </span>
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-eyebrow">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <span data-version-badge>v0.2.0 · Native macOS SwiftUI · GPLv3</span>
         </div>
-        <h1>Studio-clean voice.<br />Zero cloud. Zero bloat.</h1>
-        <p class="subtitle">
-          Real-time local AI noise cancellation for macOS powered by a lock-free Rust DSP engine
-          (<strong>DeepFilterNet3</strong> + <strong>RNNoise Low Power</strong>) wrapped in a native Liquid Glass menu-bar app.
+
+        <h1>Silence the room.<br />Keep your voice.</h1>
+
+        <p class="hero-sub">
+          Studio-grade, low-latency AI noise cancellation built natively for macOS.
+          Runs 100% locally in a lock-free Rust engine with a Liquid Glass menu-bar experience — zero cloud, zero subscription.
         </p>
 
-        <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/jpwhite3/noice-canceller/releases/latest/download/NoiceCanceller-0.2.0-arm64.pkg">
-            Download for macOS (Apple Silicon)
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/jpwhite3/noice-canceller/releases/latest/download/NoiceCanceller-0.2.0-arm64.pkg" data-download-btn>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12" />
+              <path d="m7 10 5 5 5-5" />
+              <path d="M5 21h14" />
+            </svg>
+            Download for macOS
           </a>
-          <a class="btn btn-secondary" href="https://github.com/jpwhite3/noice-canceller">
-            View Source on GitHub
+          <a class="btn btn-glass" href="https://github.com/jpwhite3/noice-canceller" target="_blank" rel="noopener">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+            </svg>
+            View on GitHub
           </a>
         </div>
 
-        <div class="brew-box" aria-label="Homebrew install command">
-          <code id="brew-cmd">brew install --cask jpwhite3/tap/noice-canceller</code>
-          <button class="copy-btn" type="button" onclick="copyBrew()">Copy</button>
+        <div class="hero-brew" role="group" aria-label="Homebrew install command">
+          <code id="hero-brew-cmd">brew install --cask jpwhite3/tap/noice-canceller</code>
+          <button class="copy-btn" type="button" data-copy="hero-brew-cmd">Copy</button>
         </div>
 
-        <p class="meta-note">
-          macOS 15+ (Control Center widgets on macOS 26+) · Apple Silicon (<code>arm64</code>) · Ad-hoc signed preview build
+        <p class="hero-meta">
+          Apple Silicon (<code>arm64</code>) ready · macOS 13+ · Works with Zoom, Meet, Slack, Discord, FaceTime &amp; OBS
         </p>
-      </section>
 
-      <div class="banner-card">
-        <img src="assets/social-preview.png" alt="NoiceCanceller — Open-source AI noise cancellation for macOS" />
+        <figure class="hero-stage">
+          <img src="assets/noise-prism.jpg" alt="NoiceCanceller acoustic glass prism transforming turbulent background noise waves into clean emerald speech bars" width="1408" height="768" loading="eager" />
+        </figure>
       </div>
+    </section>
 
-      <section id="features" class="grid">
-        <article class="card">
-          <span class="tag tag-green">Full Quality</span>
-          <h3>DeepFilterNet3 + Surgical DSP</h3>
-          <p>80 Hz rumble filter, 50/60 Hz harmonic hum notch, neural denoising (~10 ms default or ~30 ms Quality), and noise-floor-guarded voice leveling.</p>
-        </article>
-        <article class="card">
-          <span class="tag tag-blue">Low Power</span>
-          <h3>Automatic Battery Saver</h3>
-          <p>Automatically switches to ultra-lightweight RNNoise (~0.6% CPU, ~0.3 MB RAM) on battery or macOS Low Power Mode, with a distinct blue 3-bar waveform icon.</p>
-        </article>
-        <article class="card">
-          <span class="tag tag-amber">Instant A/B</span>
-          <h3>Hold for Raw Mic Preview</h3>
-          <p>Tap <span class="inline-code">⌃⌥B</span> anywhere to toggle bypass—or <strong>hold</strong> it (or press the waveform) to hear your raw microphone live in orange.</p>
-        </article>
-        <article class="card">
-          <span class="tag tag-green">Native Mac</span>
-          <h3>Live Voice-Reactive Menu Bar</h3>
-          <p>Custom Retina waveform breathes calmly at rest and dances with your voice, paired with Dynamic Island notices for calls, power changes, and AirPods swaps.</p>
-        </article>
-        <article class="card">
-          <span class="tag tag-blue">System Deep</span>
-          <h3>Control Center, Shortcuts &amp; Focus</h3>
-          <p>Zero-poll CoreAudio &amp; power listeners, <code>SMAppService</code> Login Item, Siri/Shortcuts actions, Focus Filters, and an embedded <code>WidgetKit</code> Control Center extension.</p>
-        </article>
-        <article class="card">
-          <span class="tag tag-amber">Private</span>
-          <h3>100% Local &amp; GPLv3</h3>
-          <p>No account, no telemetry, no audio ever leaves your Mac. Ships with a custom renamed GPLv3 virtual microphone (<span class="inline-code">NoiceCanceller Mic</span>).</p>
-        </article>
+    <!-- Metrics Ribbon -->
+    <div class="container">
+      <section class="stats-strip reveal" aria-label="Key specifications">
+        <div class="stat-card">
+          <div class="stat-value">~10 ms</div>
+          <div class="stat-label">Default Low-Latency mode</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value">RNNoise</div>
+          <div class="stat-label">Auto Low Power on battery</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value">0 bytes</div>
+          <div class="stat-label">Audio sent to the cloud</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value">GPLv3</div>
+          <div class="stat-label">Free &amp; fully open source</div>
+        </div>
       </section>
+    </div>
 
-      <section class="card demo-card">
-        <h2>Hear the difference</h2>
-        <p style="color: var(--muted); font-size: 14px;">
-          Tune offline against your own recordings using <span class="inline-code">cargo run --release -p audio-engine --example process_wav</span>, or drop
-          <span class="inline-code">demo-raw.wav</span> and <span class="inline-code">demo-clean.wav</span> into <span class="inline-code">docs/assets/</span> to light up an interactive player here.
-        </p>
-        <div id="audio-demo" style="display:none; margin-top: 14px; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));">
-          <div>
-            <div style="font-size: 12px; color: var(--amber); font-weight: 600; margin-bottom: 6px;">BEFORE (Raw Mic)</div>
-            <audio id="raw-audio" controls preload="none" style="width:100%;" src="assets/demo-raw.wav"></audio>
+    <!-- Interactive Liquid Glass Popover Playground -->
+    <section id="experience" class="section">
+      <div class="container">
+        <div class="section-header reveal">
+          <div class="section-kicker">Interactive Preview</div>
+          <h2>Right in your menu bar.<br />Alive when you speak.</h2>
+          <p>
+            Try the interactive popover simulator below. Switch between Full Quality, Low Power, and Bypass, pick a preset or fine-tune the sliders, and press-and-hold the waveform to preview raw audio.
+          </p>
+        </div>
+
+        <div class="playground-grid reveal">
+          <div class="playground-copy">
+            <h3>See what your mic is doing in a glance.</h3>
+            <p>
+              The native SwiftUI Liquid Glass popover stays out of your way until you need it — no trapped scrollbars, no Electron overhead, and a live dual-layer waveform that shows raw room noise fading beneath your voice.
+            </p>
+
+            <div class="state-switcher" role="group" aria-label="Switch simulated mode">
+              <button type="button" class="state-pill active" data-mode="full">
+                <span class="dot green" aria-hidden="true"></span>Full Quality
+              </button>
+              <button type="button" class="state-pill" data-mode="low">
+                <span class="dot blue" aria-hidden="true"></span>Low Power
+              </button>
+              <button type="button" class="state-pill" data-mode="bypass">
+                <span class="dot amber" aria-hidden="true"></span>Bypassed
+              </button>
+            </div>
+
+            <div class="mini-menubar" aria-live="polite">
+              <span>Menu bar preview</span>
+              <span class="mini-wf" id="mini-wf" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span>
+              </span>
+              <strong id="mini-status" style="color:#e2e8f0;font-weight:600;">Full Quality (5 bars)</strong>
+            </div>
+
+            <p style="margin-top:16px;font-size:13.5px;color:var(--text-muted);">
+              On macOS, Bypassed displays a diagonal slash across the orange waveform, and any driver issue shows a red alert badge — so you never enter a meeting muted or unprotected by surprise.
+            </p>
           </div>
-          <div>
-            <div style="font-size: 12px; color: var(--emerald); font-weight: 600; margin-bottom: 6px;">AFTER (NoiceCanceller)</div>
-            <audio id="clean-audio" controls preload="none" style="width:100%;" src="assets/demo-clean.wav"></audio>
+
+          <!-- Simulated Liquid Glass macOS Popover -->
+          <div class="popover-mock" aria-label="Interactive NoiceCanceller popover simulator">
+            <div class="mock-header">
+              <div class="mock-title-group">
+                <div class="mock-badge" id="mock-badge" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round">
+                    <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />
+                  </svg>
+                </div>
+                <div>
+                  <div class="mock-title">NoiceCanceller</div>
+                  <div class="mock-sub" id="mock-sub"><span class="dot green"></span>Active · On Call</div>
+                </div>
+              </div>
+              <button type="button" class="mock-toggle" id="mock-toggle" aria-label="Toggle noise cancellation bypass">
+                <span class="knob"></span>
+              </button>
+            </div>
+
+            <div class="mock-wave-card" id="mock-wave-card" title="Press and hold to preview raw audio">
+              <canvas id="demo-waveform" width="320" height="54" aria-label="Animated dual-layer waveform comparing raw noise and cleaned speech"></canvas>
+              <div class="mock-wave-meta" id="mock-wave-meta">
+                <span class="hold-label" id="mock-hold-label">Hold for Raw A/B</span>
+                <span class="cut-pill" id="mock-cut-pill">−14 dB</span>
+              </div>
+            </div>
+
+            <div class="mock-presets-head">
+              <span>Preset</span>
+              <span class="custom-badge" id="mock-custom-badge">Custom</span>
+            </div>
+            <div class="mock-presets" role="group" aria-label="Acoustic presets">
+              <button type="button" class="preset-btn" data-preset="natural">Natural</button>
+              <button type="button" class="preset-btn selected" data-preset="balanced">Balanced</button>
+              <button type="button" class="preset-btn" data-preset="studio">Studio</button>
+            </div>
+
+            <div class="mock-card">
+              <div class="slider-row">
+                <div class="slider-head">
+                  <label for="mock-cleanup">Noise Cleanup</label>
+                  <span id="mock-cleanup-val">65%</span>
+                </div>
+                <input id="mock-cleanup" class="mock-slider" type="range" min="0" max="100" value="65" />
+              </div>
+              <div class="slider-row">
+                <div class="slider-head">
+                  <label for="mock-boost">Voice Boost</label>
+                  <span id="mock-boost-val">20%</span>
+                </div>
+                <input id="mock-boost" class="mock-slider" type="range" min="0" max="100" value="20" />
+              </div>
+            </div>
+
+            <div class="mock-footer">
+              <span id="mock-footer-info">48 kHz · ~10 ms · Full Quality</span>
+              <span>⌃⌥B</span>
+            </div>
           </div>
         </div>
-        <p id="demo-placeholder" class="demo-note">Before/after audio clips coming soon.</p>
+      </div>
+    </section>
+
+    <!-- Editorial Feature Rows -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="feature-row reveal">
+          <div class="feature-media">
+            <img src="assets/modes-tiles.jpg" alt="Three floating frosted-glass acoustic tiles showing 5 green waveform bars for Full Quality, 3 blue waveform bars for Low Power, and a muted amber slashed tile for Bypassed" width="1408" height="768" loading="lazy" />
+          </div>
+          <div class="feature-copy">
+            <div class="section-kicker blue">Iconography with Meaning</div>
+            <h3>Three states.<br />Unmistakable at a glance.</h3>
+            <p>
+              No cryptic battery bolts or static gray dots. The Retina menu-bar icon animates live with your voice and changes both shape and color for every audio mode — honoring macOS Reduce Motion automatically.
+            </p>
+            <ul class="feature-list">
+              <li>
+                <span class="check-dot" aria-hidden="true">✓</span>
+                <span><strong>Full Quality — 5 green bars:</strong> DeepFilterNet3 neural suppression for plugged-in studio and desk setups.</span>
+              </li>
+              <li>
+                <span class="check-dot blue" aria-hidden="true">✓</span>
+                <span><strong>Low Power — 3 blue bars:</strong> Automatically switches to lightweight RNNoise on battery or macOS Low Power Mode (or toggle on demand).</span>
+              </li>
+              <li>
+                <span class="check-dot" style="background:rgba(245,158,11,0.18);color:var(--amber);" aria-hidden="true">✓</span>
+                <span><strong>Bypassed — orange slashed waveform:</strong> Passes raw mic audio straight through with click-free crossfading.</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="feature-row reverse reveal">
+          <div class="feature-media">
+            <img src="assets/social-preview.png" alt="NoiceCanceller waveform transformation showing noisy mic input cleaned into smooth speech" width="1280" height="640" loading="lazy" />
+          </div>
+          <div class="feature-copy">
+            <div class="section-kicker">Real-World Acoustics</div>
+            <h3>Built for real calls<br />and real microphones.</h3>
+            <p>
+              Basic noise gates chop between sentences and still let buzz leak underneath your voice. NoiceCanceller removes noise continuously underneath speech while preserving natural tone.
+            </p>
+            <ul class="feature-list">
+              <li>
+                <span class="check-dot" aria-hidden="true">✓</span>
+                <span><strong>Surgical 50/60 Hz hum notch:</strong> Clears electrical buzz and its 2nd &amp; 3rd harmonics using f64-precision biquad filters.</span>
+              </li>
+              <li>
+                <span class="check-dot" aria-hidden="true">✓</span>
+                <span><strong>Noise-floor-guarded Voice Boost:</strong> Lifts quiet, distant laptop mics gently with a −1.0 dBFS soft limiter — never amplifying silence.</span>
+              </li>
+              <li>
+                <span class="check-dot" aria-hidden="true">✓</span>
+                <span><strong>Virtual mic everywhere:</strong> Pick <code>NoiceCanceller Mic</code> in Zoom, Google Meet, Discord, Slack, FaceTime, or OBS.</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Bento Grid -->
+        <div class="section-header reveal" style="margin-top:24px;">
+          <div class="section-kicker">Native macOS Craft</div>
+          <h2>Feels like macOS<br />built it itself.</h2>
+          <p>Zero background polling, zero Electron bloat, and deep OS integration designed for Apple Silicon.</p>
+        </div>
+
+        <div class="bento reveal">
+          <div class="bento-card span-2">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.2" stroke-linecap="round">
+                <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />
+              </svg>
+            </div>
+            <h3>Dynamic Island HUD Notices</h3>
+            <p>
+              Subtle floating pills confirm mode changes, call starts, mic hot-swaps, and live Raw A/B previews without stealing focus from your meeting or presentation.
+            </p>
+            <div class="hud-preview-row" aria-label="Example Dynamic Island HUD pills">
+              <span class="hud-pill green"><span class="dot green" aria-hidden="true"></span>Full Quality · Active</span>
+              <span class="hud-pill blue"><span class="dot blue" aria-hidden="true"></span>Low Power · 3-Bar Mode</span>
+              <span class="hud-pill amber"><span class="dot amber" aria-hidden="true"></span>Raw A/B Preview</span>
+            </div>
+          </div>
+
+          <div class="bento-card">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="16" rx="4" />
+                <path d="M8 10v4M12 8v8M16 10v4" />
+              </svg>
+            </div>
+            <h3>Control Center &amp; Shortcuts</h3>
+            <p>
+              Includes a <code>WidgetKit</code> Control Center extension, Siri &amp; Shortcuts actions, and a macOS <strong>Focus Filter</strong> so Work or Meeting Focus automatically enables cleanup.
+            </p>
+          </div>
+
+          <div class="bento-card">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2dd4bf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+            </div>
+            <h3>Zero Cloud. Zero Telemetry.</h3>
+            <p>
+              Both DeepFilterNet3 and RNNoise models are bundled offline inside the app. Your microphone audio never leaves your Mac.
+            </p>
+          </div>
+
+          <div class="bento-card">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <path d="M12 19v3" />
+              </svg>
+            </div>
+            <h3>Follows Your Default Mic</h3>
+            <p>
+              Tracks your macOS default input automatically via zero-poll CoreAudio listeners, and saves custom DSP profiles per microphone.
+            </p>
+          </div>
+
+          <div class="bento-card">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" />
+              </svg>
+            </div>
+            <h3>Lock-Free Rust DSP</h3>
+            <p>
+              Every real-time OS audio callback is lock-free, allocation-free, and log-free for glitch-free calls at 44.1, 48, 88.2, or 96 kHz.
+            </p>
+          </div>
+        </div>
+
+        <!-- Optional Before/After WAV Demo (auto-reveals when demo WAVs exist) -->
+        <div class="demo-box reveal">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;">
+            <div>
+              <h3 style="font-size:20px;letter-spacing:-0.02em;">Hear the difference on real audio</h3>
+              <p style="font-size:14.5px;color:var(--text-secondary);" id="demo-placeholder">
+                Want to test with your own voice? Install in under a minute and press-and-hold the live waveform — or use <strong>Preview 3s</strong> with headphones for instant A/B listening.
+              </p>
+            </div>
+            <a class="btn btn-glass" href="#install" style="padding:9px 18px;font-size:13.5px;">Try it on your mic →</a>
+          </div>
+          <div class="audio-grid" id="audio-demo" style="display:none;">
+            <div class="audio-card">
+              <strong style="font-size:13px;color:var(--amber);">Raw Microphone Input</strong>
+              <audio controls preload="metadata" data-src="assets/demo-raw.wav"></audio>
+            </div>
+            <div class="audio-card">
+              <strong style="font-size:13px;color:var(--emerald-bright);">NoiceCanceller Cleaned Output</strong>
+              <audio controls preload="metadata" data-src="assets/demo-clean.wav"></audio>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quick Shortcuts -->
+    <section id="shortcuts" class="section">
+      <div class="container">
+        <div class="section-header reveal">
+          <div class="section-kicker amber">Quick Shortcuts</div>
+          <h2>Everything one tap away.</h2>
+          <p>Work faster during calls without hunting through windows or menus.</p>
+        </div>
+
+        <div class="shortcuts-grid reveal">
+          <div class="shortcut-card">
+            <div><span class="kbd">⌃</span> <span class="kbd">⌥</span> <span class="kbd">B</span></div>
+            <strong style="font-size:15px;">Tap to toggle bypass</strong>
+            <p>Global shortcut works from any app — Zoom, slides, or fullscreen calls.</p>
+          </div>
+          <div class="shortcut-card">
+            <div><span class="kbd">Hold ⌃⌥B</span></div>
+            <strong style="font-size:15px;">Live Raw A/B preview</strong>
+            <p>Hold the shortcut or the waveform card to compare your raw mic live in orange.</p>
+          </div>
+          <div class="shortcut-card">
+            <div><span class="kbd">Right-click icon</span></div>
+            <strong style="font-size:15px;">Multi-display menu</strong>
+            <p>Opens on whichever monitor you clicked with quick toggles and Quit.</p>
+          </div>
+          <div class="shortcut-card">
+            <div><span class="kbd">Preview 3s</span></div>
+            <strong style="font-size:15px;">Headphone mic check</strong>
+            <p>Monitor yourself safely for 3 seconds before joining — always starts OFF on launch.</p>
+          </div>
+          <div class="shortcut-card">
+            <div><span class="kbd">⌘</span> <span class="kbd">Q</span></div>
+            <strong style="font-size:15px;">Instant clean quit</strong>
+            <p>Exit anytime from the popover footer or right-click menu bar menu.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Install Guide -->
+    <section id="install" class="section">
+      <div class="container">
+        <div class="section-header reveal">
+          <div class="section-kicker">Quick Install</div>
+          <h2>Up and running in 60 seconds.</h2>
+          <p>Choose the direct macOS installer, Homebrew cask, or build it straight from source.</p>
+        </div>
+
+        <div class="install-shell reveal">
+          <div class="tabs" role="tablist" aria-label="Installation methods">
+            <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="pkg">Installer (.pkg)</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="brew">Homebrew</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="source">From Source</button>
+          </div>
+
+          <!-- PKG Tab -->
+          <div class="tab-panel active" id="tab-pkg" role="tabpanel">
+            <p style="color:var(--text-secondary);font-size:15px;margin-bottom:18px;">
+              Recommended for most users. Installs both <code>NoiceCanceller.app</code> and the <code>NoiceCancellerMic.driver</code> virtual microphone in one pass.
+            </p>
+            <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+              <a class="btn btn-primary" href="https://github.com/jpwhite3/noice-canceller/releases/latest/download/NoiceCanceller-0.2.0-arm64.pkg" data-download-btn>
+                Download .pkg (Apple Silicon)
+              </a>
+              <a class="btn btn-glass" href="https://github.com/jpwhite3/noice-canceller/releases/latest" target="_blank" rel="noopener">
+                Release notes &amp; SHA-256
+              </a>
+            </div>
+            <p style="font-size:13px;color:var(--text-muted);margin-top:14px;">
+              Note: Preview builds are ad-hoc signed while Developer ID notarization is pending. Right-click the downloaded <code>.pkg</code> → <strong>Open</strong> (or allow it in <strong>System Settings → Privacy &amp; Security</strong>).
+            </p>
+          </div>
+
+          <!-- Homebrew Tab -->
+          <div class="tab-panel" id="tab-brew" role="tabpanel">
+            <p style="color:var(--text-secondary);font-size:15px;margin-bottom:14px;">
+              Install and update cleanly with Homebrew:
+            </p>
+            <div class="code-line">
+              <code id="brew-install-cmd">brew install --cask jpwhite3/tap/noice-canceller</code>
+              <button type="button" class="copy-btn" data-copy="brew-install-cmd">Copy</button>
+            </div>
+            <p style="color:var(--text-secondary);font-size:14px;margin-bottom:10px;">
+              To remove later (including virtual driver and saved profiles):
+            </p>
+            <div class="code-line">
+              <code id="brew-uninstall-cmd">brew uninstall --cask --zap noice-canceller</code>
+              <button type="button" class="copy-btn" data-copy="brew-uninstall-cmd">Copy</button>
+            </div>
+          </div>
+
+          <!-- Source Tab -->
+          <div class="tab-panel" id="tab-source" role="tabpanel">
+            <p style="color:var(--text-secondary);font-size:15px;margin-bottom:14px;">
+              Requires macOS 13+, Rust stable toolchain, and Xcode Command Line Tools:
+            </p>
+            <div class="code-line">
+              <code id="source-build-cmd">git clone https://github.com/jpwhite3/noice-canceller.git && cd noice-canceller && ./scripts/fetch-models.sh && ./scripts/build-native-pkg.sh</code>
+              <button type="button" class="copy-btn" data-copy="source-build-cmd">Copy</button>
+            </div>
+            <p style="color:var(--text-secondary);font-size:14px;margin-bottom:10px;">
+              Clean uninstall script:
+            </p>
+            <div class="code-line">
+              <code id="source-uninstall-cmd">./scripts/uninstall-macos.sh --remove-profiles</code>
+              <button type="button" class="copy-btn" data-copy="source-uninstall-cmd">Copy</button>
+            </div>
+          </div>
+
+          <!-- 3-Step Quick Start -->
+          <div class="steps-grid">
+            <div class="step-card">
+              <div class="step-num">1</div>
+              <h4>Install &amp; Allow</h4>
+              <p>Run the installer (or Homebrew cask). On first open, allow it if Gatekeeper prompts for an ad-hoc build.</p>
+            </div>
+            <div class="step-card">
+              <div class="step-num">2</div>
+              <h4>Launch &amp; Grant Mic</h4>
+              <p>Open <strong>NoiceCanceller</strong> from Applications and grant microphone access. It tracks your default mic automatically.</p>
+            </div>
+            <div class="step-card">
+              <div class="step-num">3</div>
+              <h4>Select Virtual Mic</h4>
+              <p>Choose <strong>NoiceCanceller Mic</strong> as your input in Zoom, Meet, Discord, Slack, FaceTime, or OBS.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq" class="section">
+      <div class="container">
+        <div class="section-header reveal">
+          <div class="section-kicker">FAQ</div>
+          <h2>Questions, answered plainly.</h2>
+        </div>
+
+        <div class="faq-list reveal">
+          <details class="faq">
+            <summary>Why does macOS show a Gatekeeper warning on the preview installer?</summary>
+            <p>
+              Pre-release builds are currently ad-hoc signed without a paid Apple Developer ID certificate. You can verify the download against <code>SHA256SUMS.txt</code> on GitHub Releases, then right-click the <code>.pkg</code> → <strong>Open</strong> (or approve it in <strong>System Settings → Privacy &amp; Security</strong>). You can also inspect and build every line from source.
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>How do I enable the Control Center widgets?</summary>
+            <p>
+              Open <code>macos/NoiceCanceller.xcodeproj</code> in Xcode, select your <strong>Personal Team</strong> (or Developer ID) under <strong>Signing &amp; Capabilities</strong> for both <code>NoiceCancellerApp</code> and <code>NoiceCancellerControls</code>, enable <strong>App Groups → <code>group.com.noicecanceller.shared</code></strong>, and run once. After that, the <strong>Noise Cleanup</strong> and <strong>Low Power Audio</strong> tiles appear right inside Control Center.
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>How do I use it with Zoom, Google Meet, Discord, or OBS?</summary>
+            <p>
+              Leave your real microphone selected as your macOS system default (NoiceCanceller picks it up automatically), then open your calling app's audio settings and set its <strong>Microphone / Input</strong> to <strong>NoiceCanceller Mic</strong>. Turn off aggressive built-in suppression in your call app if you want NoiceCanceller to do all the heavy lifting.
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>Does it drain laptop battery during long calls?</summary>
+            <p>
+              NoiceCanceller automatically switches into <strong>Low Power Mode</strong> (powered by lightweight RNNoise and indicated by the 3-bar blue waveform icon) whenever you unplug or turn on macOS Low Power Mode. You can also toggle Low Power on or off on demand right inside the popover.
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>Does any of my audio ever leave my Mac?</summary>
+            <p>
+              Never. There are no accounts, no analytics, no telemetry, and no cloud API calls. Both DeepFilterNet3 and RNNoise run locally inside the app bundle.
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>Is Intel (x86_64) supported?</summary>
+            <p>
+              Apple Silicon (<code>arm64</code>) prebuilt installers are published on every release. The build scripts also support <code>x86_64</code> so Intel Mac users can build locally from source via <code>./scripts/build-native-pkg.sh</code>.
+            </p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Final CTA -->
+    <div class="container">
+      <section class="final-cta reveal">
+        <h2>Your next call, crystal clear.</h2>
+        <p>Free forever, GPLv3 open source, and 100% local on your Mac.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/jpwhite3/noice-canceller/releases/latest/download/NoiceCanceller-0.2.0-arm64.pkg" data-download-btn>
+            Download NoiceCanceller
+          </a>
+          <a class="btn btn-glass" href="https://github.com/jpwhite3/noice-canceller" target="_blank" rel="noopener">
+            Star on GitHub
+          </a>
+        </div>
       </section>
 
-      <section id="install" class="card">
-        <h2>Install in 30 seconds</h2>
-        <ul class="install-steps">
-          <li>
-            <span class="step-num">1</span>
-            <span>Download the <span class="inline-code">.pkg</span> above or run <span class="inline-code">brew install --cask jpwhite3/tap/noice-canceller</span>.</span>
-          </li>
-          <li>
-            <span class="step-num">2</span>
-            <span>Because preview builds are <strong>ad-hoc signed</strong> (not yet notarized with a Developer ID), right-click the <span class="inline-code">.pkg</span> → <strong>Open</strong> if Gatekeeper prompts.</span>
-          </li>
-          <li>
-            <span class="step-num">3</span>
-            <span>Launch <strong>NoiceCanceller</strong> from <span class="inline-code">/Applications</span>, grant microphone access, and pick <strong>NoiceCanceller Mic</strong> in Zoom, Meet, Discord, or OBS.</span>
-          </li>
-        </ul>
-        <p class="demo-note" style="margin-top: 14px;">
-          Need to uninstall cleanly? Run <span class="inline-code">./scripts/uninstall-macos.sh</span> from the repo (add <span class="inline-code">--remove-profiles</span> to also delete saved mic settings).
-        </p>
-      </section>
-    </main>
+      <footer>
+        <span>© 2026 NoiceCanceller · Open Source under GPLv3</span>
+        <div style="display:flex;gap:20px;flex-wrap:wrap;">
+          <a href="https://github.com/jpwhite3/noice-canceller" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/jpwhite3/noice-canceller/releases" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/jpwhite3/homebrew-tap" target="_blank" rel="noopener">Homebrew Tap</a>
+          <a href="https://github.com/jpwhite3/noice-canceller/issues" target="_blank" rel="noopener">Report Issue</a>
+        </div>
+      </footer>
+    </div>
+  </main>
 
-    <footer>
-      <span>GPLv3 Open Source · Made for clean audio on macOS</span>
-      <span>
-        <a href="https://github.com/jpwhite3/noice-canceller/releases">Releases</a> ·
-        <a href="https://github.com/jpwhite3/noice-canceller/blob/main/CHANGELOG.md">Changelog</a> ·
-        <a href="https://github.com/jpwhite3/noice-canceller/blob/main/LICENSE">License</a>
-      </span>
-    </footer>
-  </div>
-
-  <script>
-    function copyBrew() {
-      const cmd = document.getElementById("brew-cmd").textContent.trim();
-      navigator.clipboard.writeText(cmd).then(() => {
-        const btn = document.querySelector(".copy-btn");
-        btn.textContent = "Copied!";
-        setTimeout(() => { btn.textContent = "Copy"; }, 1600);
-      });
-    }
-
-    // Automatically reveal the audio player once demo-raw.wav and demo-clean.wav exist.
-    fetch("assets/demo-raw.wav", { method: "HEAD" })
-      .then((res) => {
-        if (res.ok) {
-          document.getElementById("audio-demo").style.display = "grid";
-          document.getElementById("demo-placeholder").style.display = "none";
-        }
-      })
-      .catch(() => {});
-  </script>
+  <script src="app.js" defer></script>
 </body>
 </html>
